@@ -7,9 +7,13 @@ import 'quran_player.dart';
 /// For apps without a timer of their own: keeps [player]'s position moving while
 /// [child] is on screen, with one one-shot timer re-armed after every tick.
 class QuranTicker extends StatefulWidget {
+  /// Ticks [player] while it is in the tree; shows [child].
   const QuranTicker({super.key, required this.player, required this.child});
 
+  /// The player to tick.
   final QuranPlayer player;
+
+  /// What is shown.
   final Widget child;
 
   @override

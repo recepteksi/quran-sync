@@ -1,0 +1,17 @@
+name: quran_sync_example
+description: Pick a reader and a surah, play it, and watch each word light up as it is recited.
+publish_to: 'none'
+version: 1.0.0
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  quran_sync:
+    path: ..
+
+flutter:
+  uses-material-design: true

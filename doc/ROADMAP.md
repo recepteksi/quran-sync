@@ -15,20 +15,25 @@ Goal: the Flutter package for **following a recitation word by word**. Compared 
 - **Behind**: no example or API docs, two translations, no search or page / juz / hizb data,
   recitations only through our own `index.json`.
 
-## Before 1.0 (in order)
-1. ~~**Name**~~: done 2026-12-09, `quran_kit` (taken on pub.dev) became `quran_sync`
-   everywhere (package, main file, imports in quran-app and Prayer Times TV, folder, CI).
-2. **Readers out of the box**: a `QuranComRecitations` source for quran.com's 14 complete
-   chapter recitations with word timings (fill the timing gaps as `tool/quran/patch_qdc.py`
-   does), beside the current `index.json` catalog.
-3. **Example app** (`example/`): pick a reader and a surah, play, see the words follow.
-4. **API docs**: dartdoc on every public type; README with a GIF and a 10-line quick start.
-5. **More translations**: the quran.com translations, downloaded on demand (the bundle keeps
-   Turkish and English).
-6. **Search, and page / juz / hizb lookups.**
-7. **Theming**: highlight colour, fonts and sizes through one style object.
-8. **Publish checks**: `dart pub publish --dry-run` clean, 160/160 pub points, the
-   licences stated (code MIT; text and timings from quran.com with credit; Amiri Quran OFL).
+## Before 1.0
+Done 2026-12-09 (0.2.0):
+1. ~~Name~~: `quran_kit` (taken on pub.dev) is now `quran_sync` everywhere.
+2. ~~Readers out of the box~~: `QuranCom.reciters()`, 12 quran.com recitations with word
+   timings, cleaned; gaps filled for 5 readers (`assets/qurancom/`, from
+   `prayer-times-tv/tool/quran/build_qurancom_fixes.py`).
+3. ~~Example app~~: `example/`.
+4. ~~API docs~~: every public member documented; README with a quick start.
+5. ~~More translations~~: `QuranTranslations` + `QuranText.translation`.
+6. ~~Search, and page / juz / hizb lookups~~: `QuranSearch`, `QuranDivisions`.
+7. ~~Theming~~: `QuranReaderStyle.highlight`, `highlightPill` (beside the colours, fonts and
+   sizes it had).
+8. ~~Publish checks~~: `flutter pub publish --dry-run`: 0 warnings, 1 MB.
+
+Still open:
+- A GIF of the highlight for the README (record the example app).
+- Basmala in quran.com recordings: ayah 1 starts at 0 ms; the recited basmala is not
+  marked (no reliable pause found, 2026-12-09).
+- Owner: remove `publish_to: 'none'` and run `flutter pub publish` (needs a pub.dev login).
 
 ## Not planned
 - A printed-mushaf page view: `qcf_quran` / `qcf_quran_plus` do it well.

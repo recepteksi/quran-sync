@@ -1,8 +1,15 @@
-/// Languages the meal (translation) is available in. Arabic is always shown.
-enum QuranLang { tr, en }
+/// Languages the meal (translation) is bundled in: Turkish and English. Arabic is always shown.
+enum QuranLang {
+  /// Turkish (the Diyanet meal).
+  tr,
+
+  /// English (Saheeh International).
+  en,
+}
 
 /// One surah's fixed facts.
 class SurahInfo {
+  /// Facts of one surah.
   const SurahInfo({
     required this.number,
     required this.ayahCount,
@@ -11,6 +18,7 @@ class SurahInfo {
     required this.english,
   });
 
+  /// From an entry of the bundled `surahs.json`.
   factory SurahInfo.fromJson(Map<String, Object?> j) => SurahInfo(
     number: j['n'] as int,
     ayahCount: j['ayahs'] as int,
@@ -19,12 +27,20 @@ class SurahInfo {
     english: j['en'] as String,
   );
 
+  /// Surah number (1–114).
   final int number;
+
+  /// How many ayahs it has.
   final int ayahCount;
+
+  /// Arabic name ("البقرة").
   final String arabic; // "البقرة"
+  /// Turkish name ("Bakara").
   final String turkish; // "Bakara"
+  /// English name ("Al-Baqarah").
   final String english; // "Al-Baqarah"
 
+  /// The name in [lang].
   String name(QuranLang lang) => lang == QuranLang.tr ? turkish : english;
 
   /// Every surah but Fatiha (whose first ayah is the basmala) and Tevbe starts with a recited basmala.
@@ -33,12 +49,19 @@ class SurahInfo {
 
 /// Ayahs [from]..[to] (inclusive, 1-based) of surah [surah].
 class AyahRange {
+  /// Ayahs [from]..[to] of [surah].
   const AyahRange(this.surah, this.from, this.to);
 
+  /// Surah number.
   final int surah;
+
+  /// First ayah (1-based).
   final int from;
+
+  /// Last ayah (inclusive).
   final int to;
 
+  /// Whether ayah [a] of surah [s] is in the range.
   bool contains(int s, int a) => s == surah && a >= from && a <= to;
 
   /// "2:1-5", "17:82".
@@ -58,6 +81,7 @@ class AyahRange {
 
 /// What gets read: a passage of one or more ranges ("Taha 124-132 + Lokman 1-5").
 class Passage {
+  /// A passage of [ranges].
   const Passage(this.ranges);
 
   /// Parses "2:1-5", "17:31-40,17:78-84", "62:-" (whole surah needs [ayahCount]).
@@ -73,14 +97,17 @@ class Passage {
           }(),
       ]);
 
+  /// The ranges, in reading order.
   final List<AyahRange> ranges;
 
+  /// The passage as text ("2:1-5,3:1").
   String get spec => ranges.map((r) => r.toString()).join(',');
 }
 
 /// Where the reading is: ayah [ayah] of [surah]; [word] is the 1-based word being recited
 /// (0 = none yet, e.g. between ayahs). [basmala] = the recited basmala before ayah 1.
 class ReadingPosition {
+  /// Ayah [ayah] of [surah], at [word], before it the [basmala].
   const ReadingPosition(
     this.surah,
     this.ayah, {
@@ -88,9 +115,16 @@ class ReadingPosition {
     this.basmala = false,
   });
 
+  /// Surah number.
   final int surah;
+
+  /// Ayah number (1-based).
   final int ayah;
+
+  /// The word being recited (1-based; 0 = none).
   final int word;
+
+  /// The recited basmala before ayah 1 is playing.
   final bool basmala;
 
   @override
