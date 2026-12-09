@@ -1,0 +1,35 @@
+name: quran_sync
+description: Quran text (Uthmani, word by word), Diyanet/English meal, recitations with word timings, a player and a reader widget that highlights the word being recited. Used by Prayer Times TV; meant for a Quran app too.
+publish_to: 'none'
+version: 0.1.0
+repository: https://github.com/recepteksi/quran-sync
+issue_tracker: https://github.com/recepteksi/quran-sync/issues
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  just_audio: ^0.10.4
+  # iPhone: play as music (screen locked, silent switch on).
+  audio_session: ^0.2.4
+  # Windows / Linux audio (just_audio has no own backend there).
+  just_audio_media_kit: ^2.1.0
+  media_kit_libs_windows_audio: ^1.0.9
+  media_kit_libs_linux: ^1.2.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  # Fake audio backend in tests (records what the player loads).
+  just_audio_platform_interface: ^4.6.0
+
+flutter:
+  assets:
+    - assets/quran/
+  fonts:
+    - family: AmiriQuran
+      fonts:
+        - asset: assets/fonts/AmiriQuran-Regular.ttf

@@ -1,0 +1,455 @@
+// The player must load the right recording for every range it moves to.
+//
+// Regression (2026-12-05, web, "Tüm Kur'an"): after Fâtiha the text went on to
+// Bakara and Âl-i İmrân while the sound kept repeating Fâtiha. These tests drive
+// QuranPlayer against a fake audio backend that records every load and can end a
+// recording on demand, and check that each range plays its own chapter file.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
+import 'package:quran_sync/quran_sync.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late _FakeAudio audio;
+
+  setUp(() => JustAudioPlatform.instance = audio = _FakeAudio());
+
+  // Bundled clips are copied to a temp file by just_audio: give it a folder and bytes.
+  final tmp = Directory.systemTemp.createTempSync('quran_sync_test');
+  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+    ..setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), (_) async => tmp.path)
+    ..setMockMessageHandler('flutter/assets', (key) async {
+      final name = utf8.decode(key!.buffer.asUint8List());
+      return name.endsWith('.opus') ? ByteData(8) : null;
+    });
+
+  test('whole Quran: every surah plays its own online file, in order', () async {
+    final player = QuranPlayer(_catalog());
+    await player.play(
+      [const AyahRange(1, 1, 7), const AyahRange(2, 1, 286), const AyahRange(3, 1, 200)],
+      reciterId: 'r',
+    );
+    expect(audio.loads.last.uri, endsWith('r/001_001_007.opus'), reason: 'bundled copy first (plays offline)');
+
+    await audio.player.finish(); // Fâtiha's recording ends
+    expect(player.position.value?.surah, 2);
+    expect(audio.loads.last.uri, endsWith('/2.mp3'), reason: 'Bakara must load its own file, not replay Fâtiha');
+    expect(audio.loads.last.start, Duration.zero);
+
+    await audio.player.finish();
+    expect(player.position.value?.surah, 3);
+    expect(audio.loads.last.uri, endsWith('/3.mp3'));
+    expect(audio.loads.map((l) => l.uri.split('/').last), ['001_001_007.opus', '2.mp3', '3.mp3'], reason: 'one load per surah, none skipped or repeated');
+    await player.stop();
+  });
+
+  test('a passage inside an online chapter starts at its ayah and moves on at its end', () async {
+    final player = QuranPlayer(_catalog());
+    await player.play([const AyahRange(2, 3, 5), const AyahRange(3, 1, 200)], reciterId: 'r');
+    final first = audio.loads.last;
+    expect(first.uri, endsWith('/2.mp3'));
+    expect(first.start, const Duration(milliseconds: 2000), reason: 'starts at ayah 3 of the chapter file');
+    expect(first.clipped, isFalse, reason: 'online files are not clipped (unreliable in browsers)');
+
+    // Ayah 5 of Bakara ends at 6000 ms: the board's timer (tick) moves on.
+    audio.player.at(const Duration(milliseconds: 6300));
+    await pumpEventQueue();
+    player.tick();
+    await pumpEventQueue();
+    expect(player.position.value?.surah, 3);
+    expect(audio.loads.last.uri, endsWith('/3.mp3'));
+    // Late ticks or a late "completed" from the old file must not skip a range.
+    player.tick();
+    await audio.player.emitCompletedFromOldFile();
+    expect(player.position.value?.surah, 3);
+    expect(audio.loads.length, 2);
+    await player.stop();
+  });
+
+  test('web: every range gets a fresh audio player, the old one is disposed', () async {
+    final player = QuranPlayer(_catalog(), freshPlayerPerRange: true);
+    await player.play(
+      [const AyahRange(2, 1, 286), const AyahRange(1, 1, 7), const AyahRange(2, 1, 286)],
+      reciterId: 'r',
+    );
+    final first = audio.player;
+    await first.finish();
+    final second = audio.player;
+    expect(second, isNot(same(first)), reason: 'a new player for Fâtiha');
+    expect(audio.disposed, contains(first.id), reason: "Bakara's player must be gone, it cannot keep playing");
+    expect(second.loaded.single, endsWith('r/001_001_007.opus'));
+    await second.finish();
+    expect(audio.disposed, contains(second.id));
+    expect(audio.player.loaded.single, endsWith('/2.mp3'));
+    expect(audio.players.where((p) => !audio.disposed.contains(p.id)).length, 1, reason: 'only one player alive');
+    await player.stop();
+  });
+
+  test('source order: inside the app, then downloaded, then online, then text only', () async {
+    final player = QuranPlayer(_catalog(download: true));
+    final kept = <int>{};
+    player.localFile = (r, c) => kept.contains(c.surah) ? '/data/quran/${r.id}/${c.surah}.opus' : null;
+
+    await player.play([const AyahRange(1, 1, 7)], reciterId: 'r');
+    expect(player.source.value, QuranAudioSource.bundled, reason: 'Fâtiha is inside the app');
+
+    await player.play([const AyahRange(2, 1, 5)], reciterId: 'r');
+    expect(player.source.value, QuranAudioSource.online, reason: 'not downloaded yet: stream');
+    expect(audio.loads.last.uri, endsWith('/2.mp3'));
+
+    kept.add(2);
+    await player.play([const AyahRange(2, 1, 5)], reciterId: 'r');
+    expect(player.source.value, QuranAudioSource.downloaded, reason: 'downloaded copies play offline');
+    expect(audio.loads.last.uri, contains('/data/quran/r/2.opus'));
+
+    kept.clear();
+    player.canStream = () async => false;
+    await player.play([const AyahRange(2, 1, 5)], reciterId: 'r');
+    expect(player.source.value, QuranAudioSource.none, reason: 'no internet, not downloaded: text only, no waiting');
+    expect(player.hasAudio.value, isFalse);
+    kept.add(2);
+    await player.play([const AyahRange(2, 1, 5)], reciterId: 'r');
+    expect(player.source.value, QuranAudioSource.downloaded, reason: 'downloaded copies need no internet');
+    player.canStream = null;
+
+    await player.play([const AyahRange(5, 1, 3)], reciterId: 'r');
+    expect(player.source.value, QuranAudioSource.none, reason: 'no audio at all: text at a reading pace');
+    expect(player.hasAudio.value, isFalse);
+    await player.stop();
+  });
+
+  // Owner's recordings (2026-12-05): browsers refused the Drive files and seeking in the
+  // MP3 was 2.6 s off; the web now fetches our Opus file and plays it from memory.
+  test('online clips go through resolveOnline; a failed fetch falls back to the link', () async {
+    final player = QuranPlayer(_catalog());
+    player.resolveOnline = (c) async => 'blob:local/${c.surah}';
+    await player.play([const AyahRange(2, 3, 5)], reciterId: 'r');
+    expect(audio.loads.last.uri, 'blob:local/2');
+    expect(audio.loads.last.start, const Duration(milliseconds: 2000), reason: 'exact start inside the file');
+    expect(player.loading.value, isFalse);
+    player.resolveOnline = (c) async => throw 'offline';
+    await player.play([const AyahRange(3, 1, 5)], reciterId: 'r');
+    expect(audio.loads.last.uri, endsWith('/3.mp3'));
+    await player.stop();
+  });
+
+  test('a reciter without a surah: the default one reads it, and the screen names him', () async {
+    final player = QuranPlayer(_catalog())..fallbackReciterId = 'r';
+    await player.play([const AyahRange(2, 1, 5), const AyahRange(3, 1, 200)], reciterId: 'p');
+    expect(audio.loads.last.uri, 'https://audio.test/p/2.mp3');
+    expect(player.playingReciter.value?.id, 'p');
+    await audio.player.finish();
+    expect(audio.loads.last.uri, 'https://audio.test/r/3.mp3', reason: 'Âl-i İmrân by the default reciter');
+    expect(player.playingReciter.value?.id, 'r');
+    await player.stop();
+  });
+
+    test('opened paused: the file is ready but nothing plays until play is pressed', () async {
+    final player = QuranPlayer(_catalog());
+    await player.play([const AyahRange(2, 1, 286)], reciterId: 'r', paused: true);
+    expect(audio.loads.last.uri, endsWith('/2.mp3'));
+    expect(player.position.value?.ayah, 1, reason: 'the first ayah is shown');
+    expect(player.userPaused.value, isTrue);
+    expect(audio.player.plays, 0, reason: 'opening the Quran screen must not start the sound');
+    player.togglePause();
+    await pumpEventQueue();
+    expect(audio.player.plays, 1);
+    await player.stop();
+  });
+
+  // Owner's recording (2026-12-05): ▶ pressed on Bakara, the first word was already lit
+  // while paused and stays lit 7.6 s, so nothing seemed to happen and ▶ was pressed again.
+  test('no word is lit before the sound starts; the first word lights up once it plays', () async {
+    final player = QuranPlayer(_catalog());
+    await player.play([const AyahRange(2, 1, 286)], reciterId: 'r', paused: true);
+    await player.tick();
+    expect(player.position.value?.word, 0, reason: 'paused at the start: nothing lit');
+    player.togglePause();
+    await pumpEventQueue();
+    audio.player.at(const Duration(milliseconds: 10));
+    await pumpEventQueue();
+    await player.tick();
+    expect(player.position.value?.word, 1, reason: 'playing: the first word lights up');
+    expect(player.loading.value, isFalse);
+    await player.stop();
+  });
+
+  // Owner (2026-12-08): 1.5× speed, and the highlight must stay on the word heard.
+  test('1.5x: the audio plays faster, the lit word follows it, the next tick comes sooner', () async {
+    final player = QuranPlayer(_catalog());
+    player.setSpeed(1.5);
+    await player.play([const AyahRange(2, 1, 286)], reciterId: 'r');
+    await pumpEventQueue();
+    expect(audio.player.speed, 1.5, reason: 'the audio itself is sped up');
+    audio.player.at(const Duration(milliseconds: 2400)); // ayah 3, 600 ms before ayah 4
+    await pumpEventQueue();
+    final wait = player.tick()!;
+    expect(player.position.value?.ayah, 3, reason: 'the word lit is the one heard');
+    expect(player.position.value?.word, 1);
+    expect(wait.inMilliseconds, inInclusiveRange(380, 410), reason: '600 audio ms = 400 real ms');
+    player.setSpeed(1);
+    await pumpEventQueue();
+    expect(audio.player.speed, 1, reason: 'back to normal at once');
+    await player.stop();
+  });
+
+  // Repeater (owner, 2026-12-08): an ayah, a range or everything, N times, with a pause.
+  group('repeater', () {
+    Future<QuranPlayer> reading(AyahRange r) async {
+      final player = QuranPlayer(_catalog());
+      await player.play([r], reciterId: 'r');
+      await pumpEventQueue();
+      return player;
+    }
+
+    Future<void> reach(QuranPlayer player, int ms) async {
+      audio.player.at(Duration(milliseconds: ms));
+      await pumpEventQueue();
+      player.tick();
+      await pumpEventQueue();
+    }
+
+    test('ayah, twice each: the ayah again, then the next one twice', () async {
+      final player = await reading(const AyahRange(2, 1, 10));
+      player.nextAyah();
+      player.nextAyah(); // ayah 3 (2000–3000 ms)
+      player.setRepeat(const QuranRepeat(QuranRepeatMode.ayah, times: 2));
+      await reach(player, 2500);
+      expect(player.position.value?.ayah, 3);
+      await reach(player, 3000);
+      expect(player.position.value?.ayah, 3, reason: 'end of ayah 3: back to its start');
+      expect(audio.player.position, const Duration(milliseconds: 2000));
+      await reach(player, 2600); // second time through
+      await reach(player, 3010);
+      expect(player.position.value?.ayah, 4, reason: 'played twice: on to ayah 4');
+      await reach(player, 4000);
+      expect(audio.player.position, const Duration(milliseconds: 3000), reason: 'ayah 4 repeats too');
+      await player.stop();
+    });
+
+    test('range 2–4 without end: back to ayah 2 after ayah 4, never beyond', () async {
+      final player = await reading(const AyahRange(2, 1, 10));
+      player.setRepeat(const QuranRepeat(QuranRepeatMode.range, surah: 2, from: 2, to: 4));
+      expect(player.position.value?.ayah, 2, reason: 'outside the range: jumps to its start');
+      for (var round = 0; round < 3; round++) {
+        await reach(player, 3500);
+        await reach(player, 4000);
+        expect(player.position.value?.ayah, 2);
+      }
+      await player.stop();
+    });
+
+    test('a pause between repeats: silent first, then the ayah again', () async {
+      final player = await reading(const AyahRange(2, 1, 10));
+      player.setRepeat(const QuranRepeat(QuranRepeatMode.ayah, gapMs: 300));
+      final playsBefore = audio.player.plays;
+      await reach(player, 1000);
+      expect(player.position.value?.ayah, 1);
+      final wait = player.tick()!;
+      expect(wait.inMilliseconds, inInclusiveRange(200, 300), reason: 'waiting out the pause');
+      await Future<void>.delayed(const Duration(milliseconds: 320));
+      player.tick();
+      await pumpEventQueue();
+      expect(audio.player.plays, greaterThan(playsBefore), reason: 'sound again after the pause');
+      await player.stop();
+    });
+
+    test('no repeat: the reading stops at the end; all twice: once more, then stops', () async {
+      final off = await reading(const AyahRange(2, 1, 2));
+      off.setRepeat(const QuranRepeat(QuranRepeatMode.off));
+      await reach(off, 2300);
+      expect(off.isActive, isFalse);
+
+      final all = await reading(const AyahRange(2, 1, 2));
+      all.setRepeat(const QuranRepeat(QuranRepeatMode.all, times: 2));
+      await reach(all, 2300);
+      expect(all.isActive, isTrue, reason: 'second time');
+      expect(all.position.value?.ayah, 1);
+      await reach(all, 2300);
+      expect(all.isActive, isFalse, reason: 'played twice');
+    });
+  });
+
+  // Regression (2026-12-09, iOS): choosing a new reading while one played froze it:
+  // a tick during the fetch read Bakara 200 against Fâtiha's 7-ayah clip (RangeError).
+  test('a tick while the next range loads never reads it against the old clip', () async {
+    final player = QuranPlayer(_catalog());
+    await player.play([const AyahRange(1, 1, 7)], reciterId: 'r');
+    final switching = player.play([const AyahRange(2, 200, 202)], reciterId: 'r');
+    expect(player.tick, returnsNormally);
+    await switching;
+    expect(audio.loads.last.uri, endsWith('/2.mp3'));
+    player.tick();
+    expect(player.position.value?.ayah, 200);
+    await player.stop();
+  });
+
+  test('bundled passages play their own clipped file, then the next one', () async {
+    final player = QuranPlayer(_catalog());
+    await player.play([const AyahRange(1, 1, 7), const AyahRange(112, 1, 4)], reciterId: 'r');
+    expect(audio.loads.last.uri, contains('r/001_001_007.opus'));
+    expect(audio.loads.last.clipped, isTrue);
+    await audio.player.finish();
+    expect(audio.loads.last.uri, contains('r/112_001_004.opus'));
+    await player.stop();
+  });
+}
+
+/// Fâtiha and İhlâs bundled; Fâtiha, Bakara and Âl-i İmrân online. One second per ayah.
+AudioCatalog _catalog({bool download = false}) {
+  List<List<Object>> ayahs(int n) => [
+    for (var a = 1; a <= n; a++) [a, (a - 1) * 1000, a * 1000, <int>[1, (a - 1) * 1000, a * 1000]],
+  ];
+  Map<String, Object?> online(int s, int n) => {
+    's': s, 'from': 1, 'to': n, 'file': null, 'offset': 0, 'basmalaEnd': null, 'ayahs': ayahs(n),
+    'url': 'https://audio.test/r/$s.mp3', 'download': download,
+  };
+  Map<String, Object?> bundled(int s, int n) => {
+    's': s, 'from': 1, 'to': n, 'offset': 0, 'basmalaEnd': null, 'ayahs': ayahs(n),
+    'file': 'r/${s.toString().padLeft(3, '0')}_001_${n.toString().padLeft(3, '0')}.opus',
+    'url': 'https://audio.test/r/$s.mp3',
+  };
+  return AudioCatalog.parse('assets/quran_audio', jsonEncode({
+    'reciters': [
+      {'id': 'r', 'tr': 'Okuyan', 'en': 'Reciter', 'clips': [bundled(1, 7), bundled(112, 4), online(1, 7), online(2, 286), online(3, 200)]},
+      // Records only Bakara (like İsmail Biçer: part of the Quran).
+      {'id': 'p', 'tr': 'Kısmi', 'en': 'Partial', 'clips': [
+        {...online(2, 286), 'url': 'https://audio.test/p/2.mp3'},
+      ]},
+    ],
+  }));
+}
+
+class _Load {
+  _Load(this.uri, this.start, this.clipped);
+  final String uri;
+  final Duration start;
+  final bool clipped;
+}
+
+class _FakeAudio extends JustAudioPlatform {
+  final loads = <_Load>[];
+  final players = <_FakePlayer>[];
+  final disposed = <String>{};
+  _FakePlayer get player => players.last;
+
+  @override
+  Future<AudioPlayerPlatform> init(InitRequest request) async {
+    final p = _FakePlayer(request.id, this);
+    players.add(p);
+    return p;
+  }
+
+  @override
+  Future<DisposePlayerResponse> disposePlayer(DisposePlayerRequest request) async {
+    disposed.add(request.id);
+    return DisposePlayerResponse();
+  }
+
+  @override
+  Future<DisposeAllPlayersResponse> disposeAllPlayers(DisposeAllPlayersRequest request) async =>
+      DisposeAllPlayersResponse();
+}
+
+class _FakePlayer extends AudioPlayerPlatform {
+  _FakePlayer(super.id, this.audio);
+
+  final _FakeAudio audio;
+  final loaded = <String>[];
+  final _events = StreamController<PlaybackEventMessage>.broadcast();
+  final _data = StreamController<PlayerDataMessage>.broadcast();
+  Duration _pos = Duration.zero;
+  ProcessingStateMessage _state = ProcessingStateMessage.idle;
+
+  @override
+  Stream<PlaybackEventMessage> get playbackEventMessageStream => _events.stream;
+
+  @override
+  Stream<PlayerDataMessage> get playerDataMessageStream => _data.stream;
+
+  void _emit() => _events.add(PlaybackEventMessage(
+    processingState: _state,
+    updateTime: DateTime.now(),
+    updatePosition: _pos,
+    bufferedPosition: _pos,
+    duration: const Duration(hours: 3),
+    icyMetadata: null,
+    currentIndex: 0,
+    androidAudioSessionId: null,
+  ));
+
+  Duration get position => _pos;
+
+  /// Jumps the playback position (as if the recording had played that far).
+  void at(Duration d) {
+    _pos = d;
+    _emit();
+  }
+
+  /// The loaded recording plays to its end.
+  Future<void> finish() async {
+    _pos = const Duration(hours: 3);
+    _state = ProcessingStateMessage.completed;
+    _emit();
+    await pumpEventQueue();
+  }
+
+  /// A stray "completed" while the new file has only just started (position unchanged).
+  Future<void> emitCompletedFromOldFile() async {
+    _state = ProcessingStateMessage.completed;
+    _emit();
+    await pumpEventQueue();
+  }
+
+  @override
+  Future<LoadResponse> load(LoadRequest request) async {
+    var m = request.audioSourceMessage;
+    if (m is ConcatenatingAudioSourceMessage) m = m.children.single; // just_audio's one-item playlist
+    final clipped = m is ClippingAudioSourceMessage;
+    final uri = clipped ? m.child.uri : (m as UriAudioSourceMessage).uri;
+    loaded.add(uri);
+    audio.loads.add(_Load(uri, clipped ? (m.start ?? Duration.zero) : (request.initialPosition ?? Duration.zero), clipped));
+    _pos = clipped ? Duration.zero : (request.initialPosition ?? Duration.zero);
+    _state = ProcessingStateMessage.ready;
+    _emit();
+    return LoadResponse(duration: const Duration(hours: 3));
+  }
+
+  int plays = 0;
+
+  @override
+  Future<PlayResponse> play(PlayRequest request) async {
+    plays++;
+    return PlayResponse();
+  }
+  @override
+  Future<PauseResponse> pause(PauseRequest request) async => PauseResponse();
+  @override
+  Future<SeekResponse> seek(SeekRequest request) async {
+    _pos = request.position ?? Duration.zero;
+    _emit();
+    return SeekResponse();
+  }
+
+  @override
+  Future<SetVolumeResponse> setVolume(SetVolumeRequest request) async => SetVolumeResponse();
+  double speed = 1;
+
+  @override
+  Future<SetSpeedResponse> setSpeed(SetSpeedRequest request) async {
+    speed = request.speed;
+    return SetSpeedResponse();
+  }
+  @override
+  Future<SetLoopModeResponse> setLoopMode(SetLoopModeRequest request) async => SetLoopModeResponse();
+  @override
+  Future<SetShuffleModeResponse> setShuffleMode(SetShuffleModeRequest request) async => SetShuffleModeResponse();
+  @override
+  Future<DisposeResponse> dispose(DisposeRequest request) async => DisposeResponse();
+}
