@@ -299,6 +299,16 @@ void main() {
       expect(c.reciters.first.id, 'qurancom_7');
       expect(c.reciter('qurancom_97')?.name(QuranLang.en), 'Yasser ad-Dossary');
     });
+
+    test('readers an app hosts itself can be left out', () {
+      final ids = QuranCom.reciters(
+        except: const [7, 6, 9],
+        client: MockClient((_) async => _json({})),
+      ).map((r) => r.id);
+      expect(ids, hasLength(QuranCom.readers.length - 3));
+      expect(ids, isNot(contains('qurancom_7')));
+      expect(ids.first, 'qurancom_2');
+    });
   });
 }
 
