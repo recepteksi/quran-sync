@@ -69,10 +69,12 @@ class QuranCom {
     QuranComReader(161, 'Halîfe et-Tunaycî', 'Khalifah Al Tunaiji'),
   ];
 
-  /// One [QuranComReciter] per reader in [readers] (or the ones in [only]), sharing
-  /// one HTTP client.
+  /// One [QuranComReciter] per reader in [readers] (or the ones in [only]), less
+  /// the recitation ids in [except] (readers the app hosts itself), sharing one
+  /// HTTP client.
   static List<QuranComReciter> reciters({
     Iterable<int>? only,
+    Iterable<int> except = const [],
     http.Client? client,
     String api = 'https://api.quran.com/api/v4',
     AssetBundle? bundle,
@@ -80,7 +82,8 @@ class QuranCom {
     final c = client ?? http.Client();
     return [
       for (final r in readers)
-        if (only == null || only.contains(r.recitationId))
+        if ((only == null || only.contains(r.recitationId)) &&
+            !except.contains(r.recitationId))
           QuranComReciter(r, client: c, api: api, bundle: bundle),
     ];
   }
