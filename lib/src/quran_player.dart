@@ -55,6 +55,7 @@ enum QuranRepeatMode {
 /// The repeater's setting: [mode], how many times in all ([times]; 0 = no end) and
 /// a silence of [gapMs] before each ayah or range repeat (time to recite it back).
 class QuranRepeat {
+  /// A repeater setting; [surah], [from] and [to] matter for [QuranRepeatMode.range].
   const QuranRepeat(
     this.mode, {
     this.surah = 0,
@@ -64,11 +65,22 @@ class QuranRepeat {
     this.gapMs = 0,
   });
 
+  /// What is repeated.
   final QuranRepeatMode mode;
+
+  /// Surah of a range repeat.
   final int surah;
+
+  /// First ayah of a range repeat.
   final int from;
+
+  /// Last ayah of a range repeat.
   final int to;
+
+  /// How many times in all (0 = without end).
   final int times;
+
+  /// Silence before each repeat, in ms.
   final int gapMs;
 
   @override
@@ -85,10 +97,13 @@ class QuranRepeat {
   int get hashCode => Object.hash(mode, surah, from, to, times, gapMs);
 }
 
+/// Plays ayah ranges with one reader and reports the word being recited; see the library docs.
 class QuranPlayer {
+  /// A player for [catalog]. [freshPlayerPerRange]: a new audio player for every range (default on the web).
   QuranPlayer(this.catalog, {bool? freshPlayerPerRange})
     : freshPlayerPerRange = freshPlayerPerRange ?? kIsWeb;
 
+  /// Where the readers and clips come from.
   final AudioCatalog catalog;
 
   /// A new audio player for every range, the old one disposed. On by default on the
@@ -115,6 +130,7 @@ class QuranPlayer {
   /// The recitation's own volume, 0–1 (on top of the device's volume).
   final ValueNotifier<double> volume = ValueNotifier(1);
 
+  /// Volume 0–1, kept for later ranges.
   void setVolume(double v) {
     volume.value = v.clamp(0.0, 1.0);
     _player?.setVolume(volume.value);
@@ -125,6 +141,7 @@ class QuranPlayer {
   /// and [tick]'s waits are scaled to match.
   final ValueNotifier<double> speed = ValueNotifier(1);
 
+  /// Speed (0.5–2), kept for later ranges.
   void setSpeed(double v) {
     v = v.clamp(0.5, 2.0);
     if (v == speed.value) return;
@@ -238,6 +255,7 @@ class QuranPlayer {
 
   bool get _held => _paused || userPaused.value;
 
+  /// Whether a reading is going on.
   bool get isActive => position.value != null;
 
   /// Starts reading [queue] from [start] with [reciterId]; with [loop] it starts over at the end.
@@ -258,6 +276,7 @@ class QuranPlayer {
     await _startRange(start.clamp(0, queue.length - 1), ++_session);
   }
 
+  /// Stops the reading; [position] becomes null.
   Future<void> stop() async {
     _session++;
     _clip = null;
@@ -279,6 +298,7 @@ class QuranPlayer {
     _silent.stop();
   }
 
+  /// Continues after a pause.
   void resume() {
     if (needsGesture.value && _player != null) return _startSound(_player!);
     if (!_paused) return;
@@ -370,6 +390,7 @@ class QuranPlayer {
     );
   }
 
+  /// Releases the audio player; the player is not used again.
   Future<void> dispose() async {
     _session++;
     await _stateSub?.cancel();
@@ -502,12 +523,14 @@ class QuranPlayer {
   ) async {
     var reciter = _reciter;
     if (reciter == null) return null;
+    await reciter.prepare(r.surah);
     var clips = reciter.clipsFor(r);
     final fb = fallbackReciterId == null
         ? null
         : catalog.reciter(fallbackReciterId!);
     if (clips.isEmpty && fb != null && fb.id != reciter.id) {
       reciter = fb;
+      await fb.prepare(r.surah);
       clips = fb.clipsFor(r);
     }
     playingReciter.value = clips.isEmpty ? _reciter : reciter;

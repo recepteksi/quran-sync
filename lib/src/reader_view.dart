@@ -8,6 +8,7 @@ import 'quran_text.dart';
 
 /// Colours and type for [QuranReaderView]; the host passes its theme.
 class QuranReaderStyle {
+  /// The default look: light text on a dark background, a gold highlight.
   const QuranReaderStyle({
     this.text = const Color(0xFFF3EEDF),
     this.muted = const Color(0xA6F3EEDF),
@@ -20,15 +21,41 @@ class QuranReaderStyle {
     this.followWords = true,
     this.textScale = 1,
     this.arabicScale = 1,
+    this.highlight,
+    this.highlightPill = true,
   });
 
+  /// Arabic and meal ink.
   final Color text;
+
+  /// Words still to come and secondary text.
   final Color muted;
+
+  /// The surah header's ayah number, and the highlight unless [highlight] is set.
   final Color accent;
+
+  /// The word being recited: its ink and pill (default [accent]).
+  final Color? highlight;
+
+  /// A soft rounded pill behind the word being recited (off: the ink alone).
+  final bool highlightPill;
+
+  /// The colour of the word being recited.
+  Color get highlightColor => highlight ?? accent;
+
+  /// Font of the meal (null = the app default).
   final String? mealFontFamily;
+
+  /// Font of the Arabic.
   final String arabicFontFamily;
+
+  /// Package the Arabic font comes from (null = the app).
   final String? arabicFontPackage;
+
+  /// Shows the surah name and ayah number above the text.
   final bool showHeader;
+
+  /// Shows the meal under the Arabic.
   final bool showMeal;
 
   /// Lights up the word being recited (off: the whole ayah in full ink; long
@@ -50,6 +77,7 @@ class QuranReaderStyle {
 /// TV, portrait or landscape). Long ayahs are split into pages that fit, and only
 /// the page holding the current word is shown.
 class QuranReaderView extends StatefulWidget {
+  /// The view of [text] at [position], meal in [lang].
   const QuranReaderView({
     super.key,
     required this.text,
@@ -59,9 +87,16 @@ class QuranReaderView extends StatefulWidget {
     this.idle,
   });
 
+  /// The Quran text.
   final QuranText text;
+
+  /// The reading position to show (the player's [QuranPlayer.position]).
   final ValueListenable<ReadingPosition?> position;
+
+  /// Language of the bundled meal.
   final QuranLang lang;
+
+  /// Colours, fonts and sizes.
   final QuranReaderStyle style;
 
   /// Shown while nothing is being read.
@@ -134,7 +169,7 @@ class _QuranReaderViewState extends State<QuranReaderView> {
     final header = s.showHeader ? headerSize * 2.4 : 0.0;
     final words = p.basmala ? _basmala : a.words;
     final current = p.basmala ? 0 : p.word;
-    final meal = p.basmala || !s.showMeal ? '' : a.mealIn(widget.lang);
+    final meal = p.basmala || !s.showMeal ? '' : a.shownMeal(widget.lang);
 
     // Arabic gets the larger share; the meal what is left (more when it is long).
     final body = Size(box.width, math.max(0, box.height - header));
@@ -281,7 +316,7 @@ class _AyahLineBox extends RenderBox {
     _pill = null;
     for (final (i, w) in l.words.indexed) {
       final color = i == l.current
-          ? c.accent
+          ? c.highlightColor
           : !l.started || l.current < 0 || i < l.current
           ? c.text
           : c.text.withValues(alpha: .5);
@@ -317,11 +352,12 @@ class _AyahLineBox extends RenderBox {
     final canvas = context.canvas;
     final origin = offset + Offset((size.width - _painter.width) / 2, 0);
     final pill = _pill;
-    if (pill != null) {
+    if (pill != null && _line.colors.highlightPill) {
       final fontSize = _line.style.fontSize ?? 40;
-      final paint = Paint()..color = _line.colors.accent.withValues(alpha: .16);
+      final paint = Paint()
+        ..color = _line.colors.highlightColor.withValues(alpha: .16);
       final edge = Paint()
-        ..color = _line.colors.accent.withValues(alpha: .55)
+        ..color = _line.colors.highlightColor.withValues(alpha: .55)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.5;
       for (final b in _painter.getBoxesForSelection(

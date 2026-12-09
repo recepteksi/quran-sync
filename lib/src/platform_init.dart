@@ -20,7 +20,8 @@ void initQuranSync() {
   if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
     unawaited(
       AudioSession.instance.then(
-        (AudioSession s) => s.configure(const AudioSessionConfiguration.music()),
+        (AudioSession s) =>
+            s.configure(const AudioSessionConfiguration.music()),
       ),
     );
   }
