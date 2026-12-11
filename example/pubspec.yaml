@@ -12,6 +12,9 @@ dependencies:
   material_ui: ^1.1.0
   quran_sync:
     path: ..
+  # Audio on Windows and Linux (see the package README).
+  media_kit_libs_windows_audio: ^1.0.9
+  media_kit_libs_linux: ^1.2.1
 
 flutter:
   uses-material-design: true

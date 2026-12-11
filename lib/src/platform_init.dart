@@ -5,7 +5,9 @@ import 'package:flutter/foundation.dart';
 import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 
 /// Call once before playing (e.g. in main). Android, iOS, macOS and the web play
-/// through just_audio's own backends; Windows and Linux need media_kit's.
+/// through just_audio's own backends; Windows and Linux through media_kit's, whose
+/// native libraries the app adds (`media_kit_libs_windows_audio`,
+/// `media_kit_libs_linux`; see the README).
 /// On iOS the audio session is set to music, so the recitation goes on with
 /// the screen locked and the silent switch on (with `UIBackgroundModes`
 /// `audio` in the app's Info.plist).

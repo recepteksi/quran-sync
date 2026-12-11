@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 
-/// An ayah's address: ayah [ayah] of surah [surah] (both 1-based).
+/// An ayah's address: ayah `ayah` of surah `surah` (both 1-based).
 typedef AyahRef = ({int surah, int ayah});
 
 /// Where each juz, hizb, hizb quarter (rub) and Madani mushaf page starts, and which ayahs

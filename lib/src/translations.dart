@@ -27,10 +27,10 @@ class TranslationInfo {
 
 /// Translations from quran.com, fetched a surah at a time and kept in memory.
 ///
-/// The package bundles the Turkish (Diyanet) and English (Saheeh International) meals;
-/// this adds every other translation quran.com has. Set one on [QuranText.translation]
-/// and the reader view shows it in place of the bundled meal. Without internet the
-/// bundled meal is shown.
+/// The package bundles no translation (they are copyrighted); this brings every
+/// translation quran.com has. Set one on [QuranText.translation] and the reader view
+/// shows it under the Arabic. Without internet the app's own meal files (if it gave
+/// [QuranText.load] any) are shown, else the Arabic alone.
 class QuranTranslations {
   /// Translations from [api] (quran.com by default) through [client].
   QuranTranslations({
@@ -98,7 +98,7 @@ class QuranTranslations {
       if (r.statusCode != 200) return null;
       return jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, Object?>;
     } catch (_) {
-      return null; // offline or the service is down: callers fall back to the bundled meal
+      return null; // offline or the service is down: callers fall back to the app's meal
     }
   }
 }

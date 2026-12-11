@@ -1,6 +1,16 @@
 ## 0.3.0
+First release on pub.dev.
+
+- **Breaking**: no translation is bundled any more (the Turkish and English meals are
+  copyrighted). Show any quran.com translation with `QuranText.translation`, or pass your own
+  files: `QuranText.load(meals: 'assets/my_meals')`.
+- **Breaking**: `QuranText.load` takes named arguments (`bundle:`, `meals:`).
+- **Breaking**: Windows and Linux apps add the native audio libraries themselves
+  (`media_kit_libs_windows_audio`, `media_kit_libs_linux`), so the package supports every
+  platform on pub.dev. See *Installing* in the README.
 - `QuranCom.reciters(except:)`: leave out readers an app hosts itself.
-- First release on pub.dev.
+- The Tanzil Project's licence notice ships with the text (`assets/quran/TANZIL-LICENSE.txt`).
+- The example shows Saheeh International from quran.com and runs on every platform.
 
 ## 0.2.0
 - Readers out of the box: 12 quran.com chapter recitations with word timings

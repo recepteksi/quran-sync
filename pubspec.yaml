@@ -3,6 +3,14 @@ description: Follow a Quran recitation word by word — the word being recited h
 version: 0.3.0
 repository: https://github.com/recepteksi/quran-sync
 issue_tracker: https://github.com/recepteksi/quran-sync/issues
+platforms:
+  android:
+  ios:
+  linux:
+  macos:
+  web:
+  windows:
+
 topics:
   - quran
   - audio
@@ -18,10 +26,10 @@ dependencies:
   just_audio: ^0.10.4
   # iPhone: play as music (screen locked, silent switch on).
   audio_session: ^0.2.4
-  # Windows / Linux audio (just_audio has no own backend there).
+  # Windows / Linux audio (just_audio has no own backend there). The native
+  # libraries (media_kit_libs_windows_audio, media_kit_libs_linux) are added by
+  # the app, so the package itself supports every platform (see the README).
   just_audio_media_kit: ^2.1.0
-  media_kit_libs_windows_audio: ^1.0.9
-  media_kit_libs_linux: ^1.2.1
   http: ^1.6.0
 
 dev_dependencies:

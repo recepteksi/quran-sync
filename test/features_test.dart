@@ -6,6 +6,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:quran_sync/quran_sync.dart';
 
+import 'meals_bundle.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -46,7 +48,11 @@ void main() {
 
   group('search', () {
     late QuranSearch search;
-    setUpAll(() async => search = QuranSearch(await QuranText.load()));
+    setUpAll(
+      () async => search = QuranSearch(
+        await QuranText.load(bundle: MealsBundle(), meals: testMeals),
+      ),
+    );
 
     test('Arabic without vowel marks finds the Uthmani text', () async {
       final hits = await search.search('قل هو الله احد', meals: const {});
@@ -106,22 +112,18 @@ void main() {
       expect(calls, 1);
     });
 
-    test(
-      'offline: null, and the text falls back to the bundled meal',
-      () async {
-        final t = QuranTranslations(
-          client: MockClient(
-            (_) async => throw http.ClientException('offline'),
-          ),
-        );
-        expect(await t.surah(131, 1), isNull);
-        final q = await QuranText.load()
-          ..translation = (id: 131, source: t);
-        final a = await q.ayah(112, 1);
-        expect(a.translation, isNull);
-        expect(a.shownMeal(QuranLang.en), a.mealIn(QuranLang.en));
-      },
-    );
+    test("offline: null, and the text falls back to the app's meal", () async {
+      final t = QuranTranslations(
+        client: MockClient((_) async => throw http.ClientException('offline')),
+      );
+      expect(await t.surah(131, 1), isNull);
+      final q = await QuranText.load(bundle: MealsBundle(), meals: testMeals)
+        ..translation = (id: 131, source: t);
+      final a = await q.ayah(112, 1);
+      expect(a.translation, isNull);
+      expect(a.shownMeal(QuranLang.en), a.mealIn(QuranLang.en));
+      expect(a.shownMeal(QuranLang.en), isNotEmpty);
+    });
 
     test('shown in place of the meal when chosen', () async {
       final t = QuranTranslations(
