@@ -1,3 +1,7 @@
+## 0.3.0
+- `QuranCom.reciters(except:)`: leave out readers an app hosts itself.
+- First release on pub.dev.
+
 ## 0.2.0
 - Readers out of the box: 12 quran.com chapter recitations with word timings
   (`QuranCom.reciters()`), timings cleaned and, for five readers, their gaps filled.
