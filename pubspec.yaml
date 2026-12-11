@@ -1,9 +1,13 @@
 name: quran_sync
 description: Follow a Quran recitation word by word — the word being recited highlighted, a player, 12 readers with word timings, translations, search and juz/page lookups.
-publish_to: 'none'
-version: 0.2.0
+version: 0.3.0
 repository: https://github.com/recepteksi/quran-sync
 issue_tracker: https://github.com/recepteksi/quran-sync/issues
+topics:
+  - quran
+  - audio
+  - islam
+  - recitation
 
 environment:
   sdk: ^3.14.0
