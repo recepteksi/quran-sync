@@ -1,5 +1,11 @@
 # quran_sync
 
+[![pub package](https://img.shields.io/pub/v/quran_sync.svg)](https://pub.dev/packages/quran_sync)
+[![likes](https://img.shields.io/pub/likes/quran_sync)](https://pub.dev/packages/quran_sync/score)
+[![pub points](https://img.shields.io/pub/points/quran_sync)](https://pub.dev/packages/quran_sync/score)
+[![license: MIT](https://img.shields.io/badge/license-MIT-purple.svg)](LICENSE)
+[![platforms](https://img.shields.io/badge/platforms-android%20%7C%20ios%20%7C%20linux%20%7C%20macos%20%7C%20web%20%7C%20windows-blue.svg)](#installing)
+
 **Follow a Quran recitation word by word.** The Uthmani text with the word being recited
 highlighted, a player that knows which word that is, and readers that work out of the box.
 
@@ -15,12 +21,32 @@ quran_sync connects the two: real per-word timings drive the highlight while the
   to test and to drive from one app-wide timer.
 - **Reader view**: the ayah in Arabic with the word being recited on a soft pill, the meal
   below; long ayahs split into pages that fit any box (a car screen, a phone, a TV).
-- **Text**: all 6236 ayahs bundled (Uthmani, word by word) with the Turkish (Diyanet) and
-  English (Saheeh International) meals; **every quran.com translation** on demand.
+- **Text**: all 6236 ayahs bundled (Uthmani, word by word, from the Tanzil Project);
+  **every quran.com translation** on demand, or your own translation files offline.
 - **Search** in the Arabic (vowel marks ignored) and the meals (case and accents ignored).
 - **Juz, hizb, rub and page** lookups, sajdah ayahs.
-- Light: depends on just_audio, audio_session and http only. Android, iOS, macOS, Windows,
-  Linux, web.
+- Light: just_audio, audio_session, just_audio_media_kit and http. Android, iOS, macOS,
+  Windows, Linux and the web.
+
+## Installing
+```sh
+flutter pub add quran_sync
+```
+Per platform:
+- **Android**: streaming needs `<uses-permission android:name="android.permission.INTERNET"/>`
+  in `AndroidManifest.xml` (present in debug builds only by default).
+- **iOS**: to keep reciting with the screen locked, add `audio` to `UIBackgroundModes` in
+  `Info.plist`.
+- **macOS**: allow outgoing connections (`com.apple.security.network.client`) in both
+  entitlements files.
+- **Windows / Linux**: add the native audio libraries to your app:
+  ```sh
+  flutter pub add media_kit_libs_windows_audio media_kit_libs_linux
+  ```
+  (Linux also needs `libmpv`: `sudo apt install libmpv-dev`.)
+- **Web**: nothing to add; audio streams from quran.com.
+
+Then call `initQuranSync()` once in `main` (below).
 
 ## Quick start
 ```dart
@@ -47,8 +73,13 @@ A full app is in [`example/`](example/lib/main.dart).
 
 ## More
 ```dart
-// Any quran.com translation in place of the bundled meal (131 = The Clear Quran):
-text.translation = (id: 131, source: QuranTranslations());
+// A translation under the Arabic, from quran.com (20 = Saheeh International,
+// 131 = The Clear Quran); QuranTranslations().list() gives them all:
+text.translation = (id: 20, source: QuranTranslations());
+
+// Or your own translation files, bundled in your app for offline use
+// (one sNNN.json per surah: {"tr": [...], "en": [...]}, one entry per ayah):
+final withMeals = await QuranText.load(meals: 'assets/my_meals');
 
 // Search:
 final hits = await QuranSearch(text).search('الرحمن علم القرآن'); // [55:1 …]
@@ -77,8 +108,11 @@ Prayer Times TV project (`tool/quran/`).
 
 ## Data and licences
 - Code: [MIT](LICENSE).
-- Quran text, meals, translations and quran.com timings: quran.com / Quran Foundation
-  (Uthmani text from Tanzil); please credit them in your app.
+- Quran text: the **Tanzil Quran Text** (Uthmani), © Tanzil Project, CC BY 3.0, shipped
+  verbatim. Its terms ask you to name the source and link to [tanzil.net](https://tanzil.net)
+  in your app; the full notice is in `assets/quran/TANZIL-LICENSE.txt`.
+- Translations and word timings: [quran.com](https://quran.com) / Quran Foundation, fetched
+  at run time (none is bundled); please credit them and the translators in your app.
 - Recitations stream from quran.com's CDN; the rights stay with the readers and publishers.
 - Amiri Quran font: SIL Open Font License 1.1 (`assets/fonts/OFL-AmiriQuran.txt`).
 

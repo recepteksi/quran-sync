@@ -5,6 +5,8 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quran_sync/quran_sync.dart';
 
+import 'meals_bundle.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -46,7 +48,7 @@ void main() {
   });
 
   test('text: all 114 surahs, 6236 ayahs, meal in both languages', () async {
-    final q = await QuranText.load();
+    final q = await QuranText.load(bundle: MealsBundle(), meals: testMeals);
     expect(q.surahs.length, 114);
     var ayahs = 0;
     for (final s in q.surahs) {
@@ -68,6 +70,11 @@ void main() {
       ayahs += list.length;
     }
     expect(ayahs, 6236);
+    // Without meal files the text has none (the package bundles no translation).
+    expect(
+      (await (await QuranText.load()).ayah(1, 1)).mealIn(QuranLang.tr),
+      '',
+    );
     expect(q.surah(2).turkish, 'Bakara');
   });
 
@@ -140,7 +147,9 @@ void main() {
               ))
               .load(),
     );
-    final q = (await tester.runAsync(QuranText.load))!;
+    final q = (await tester.runAsync(
+      () => QuranText.load(bundle: MealsBundle(), meals: testMeals),
+    ))!;
     await tester.runAsync(() => q.ayahs(1));
     tester.view.physicalSize = const Size(1024, 600);
     tester.view.devicePixelRatio = 1;

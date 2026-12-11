@@ -1,0 +1,15 @@
+name: quran_meals
+description: The Turkish (Diyanet) and English (Saheeh International) meals for quran_sync, bundled for offline use. Not published (the translations are copyrighted); apps use it by path.
+publish_to: 'none'
+version: 1.0.0
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  assets:
+    - assets/meals/

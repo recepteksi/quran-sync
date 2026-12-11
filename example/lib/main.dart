@@ -27,7 +27,13 @@ class _ExamplePageState extends State<ExamplePage> {
   @override
   void initState() {
     super.initState();
-    QuranText.load().then((t) => setState(() => text = t));
+    // The package bundles no translation: show Saheeh International (quran.com
+    // translation 20) under the Arabic, fetched a surah at a time.
+    QuranText.load().then(
+      (t) => setState(
+        () => text = t..translation = (id: 20, source: QuranTranslations()),
+      ),
+    );
   }
 
   @override

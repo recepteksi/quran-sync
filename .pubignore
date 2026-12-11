@@ -1,0 +1,9 @@
+# Published package: everything but these. (.pubignore replaces .gitignore for pub,
+# so the .gitignore entries are repeated.)
+.dart_tool/
+build/
+.DS_Store
+*.iml
+.idea/
+# The meals are copyrighted translations, used by the owner's apps only (by path).
+meals/
