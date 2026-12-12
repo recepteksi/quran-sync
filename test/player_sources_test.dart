@@ -8,6 +8,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:audio_session/audio_session.dart';
 import 'package:flutter/services.dart';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -21,6 +22,8 @@ void main() {
   late _FakeAudio audio;
 
   setUp(() => JustAudioPlatform.instance = audio = _FakeAudio());
+
+  group('interruptions', () => interruptionTests(() => audio));
 
   // Bundled clips are copied to a temp file by just_audio: give it a folder and bytes.
   final tmp = Directory.systemTemp.createTempSync('quran_sync_test');
@@ -552,6 +555,111 @@ AudioCatalog _catalog({bool download = false}) {
   );
 }
 
+// Interruptions (owner, 2026-12-12): a call must stop the recitation and it
+// must go on when the call ends, like a music app; another app taking the
+// sound for good or unplugged headphones leave it paused until ▶.
+void interruptionTests(_FakeAudio Function() audio) {
+  AudioInterruptionEvent begin(AudioInterruptionType t) =>
+      AudioInterruptionEvent(true, t);
+  AudioInterruptionEvent end(AudioInterruptionType t) =>
+      AudioInterruptionEvent(false, t);
+
+  test(
+    'a call pauses; the next range waits; the call ends → goes on',
+    () async {
+      final calls = StreamController<AudioInterruptionEvent>();
+      final player = QuranPlayer(_catalog(), interruptions: calls.stream);
+      await player.play([
+        const AyahRange(1, 1, 7),
+        const AyahRange(2, 1, 286),
+      ], reciterId: 'r');
+      await pumpEventQueue();
+      final fake = audio().player;
+      final pauses = fake.pauses;
+      calls.add(begin(AudioInterruptionType.pause));
+      await pumpEventQueue();
+      expect(fake.pauses, greaterThan(pauses), reason: 'the call pauses');
+      final plays = audio().players.fold<int>(0, (n, p) => n + p.plays);
+      await fake.finish();
+      expect(
+        player.position.value?.surah,
+        2,
+        reason: 'moved to the next range',
+      );
+      expect(
+        audio().players.fold<int>(0, (n, p) => n + p.plays),
+        plays,
+        reason: 'no sound during the call',
+      );
+      calls.add(end(AudioInterruptionType.pause));
+      await pumpEventQueue();
+      expect(
+        audio().players.fold<int>(0, (n, p) => n + p.plays),
+        greaterThan(plays),
+        reason: 'the call ended: the recitation goes on',
+      );
+      expect(player.userPaused.value, isFalse);
+      await player.stop();
+      await calls.close();
+    },
+  );
+
+  test('another app takes the sound for good: paused until ▶', () async {
+    final calls = StreamController<AudioInterruptionEvent>();
+    final player = QuranPlayer(_catalog(), interruptions: calls.stream);
+    await player.play([const AyahRange(2, 1, 286)], reciterId: 'r');
+    calls.add(begin(AudioInterruptionType.unknown));
+    await pumpEventQueue();
+    expect(player.userPaused.value, isTrue, reason: 'shown as paused');
+    await player.stop();
+    await calls.close();
+  });
+
+  test('a duck is left to the system; headphones out pause', () async {
+    final calls = StreamController<AudioInterruptionEvent>();
+    final noisy = StreamController<void>();
+    final player = QuranPlayer(
+      _catalog(),
+      interruptions: calls.stream,
+      becomingNoisy: noisy.stream,
+    );
+    await player.play([const AyahRange(2, 1, 286)], reciterId: 'r');
+    await pumpEventQueue();
+    final pauses = audio().player.pauses;
+    calls.add(begin(AudioInterruptionType.duck));
+    await pumpEventQueue();
+    expect(audio().player.pauses, pauses, reason: 'a navigation prompt');
+    expect(player.userPaused.value, isFalse);
+    noisy.add(null);
+    await pumpEventQueue();
+    expect(player.userPaused.value, isTrue, reason: 'no sudden loudspeaker');
+    await player.stop();
+    await calls.close();
+    await noisy.close();
+  });
+
+  test(
+    '▶ during a call plays at once; a later call end changes nothing',
+    () async {
+      final calls = StreamController<AudioInterruptionEvent>();
+      final player = QuranPlayer(_catalog(), interruptions: calls.stream);
+      await player.play([const AyahRange(2, 1, 286)], reciterId: 'r');
+      calls.add(begin(AudioInterruptionType.pause));
+      await pumpEventQueue();
+      final plays = audio().player.plays;
+      player.togglePause();
+      await pumpEventQueue();
+      expect(audio().player.plays, greaterThan(plays));
+      expect(player.userPaused.value, isFalse);
+      calls.add(end(AudioInterruptionType.unknown));
+      await pumpEventQueue();
+      expect(player.userPaused.value, isFalse);
+      await player.stop();
+      await calls.close();
+    },
+  );
+}
+
 class _Load {
   _Load(this.uri, this.start, this.clipped);
   final String uri;
@@ -669,8 +777,14 @@ class _FakePlayer extends AudioPlayerPlatform {
     return PlayResponse();
   }
 
+  int pauses = 0;
+
   @override
-  Future<PauseResponse> pause(PauseRequest request) async => PauseResponse();
+  Future<PauseResponse> pause(PauseRequest request) async {
+    pauses++;
+    return PauseResponse();
+  }
+
   @override
   Future<SeekResponse> seek(SeekRequest request) async {
     _pos = request.position ?? Duration.zero;

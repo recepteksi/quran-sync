@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:async';
 
+import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 
@@ -100,8 +101,80 @@ class QuranRepeat {
 /// Plays ayah ranges with one reader and reports the word being recited; see the library docs.
 class QuranPlayer {
   /// A player for [catalog]. [freshPlayerPerRange]: a new audio player for every range (default on the web).
-  QuranPlayer(this.catalog, {bool? freshPlayerPerRange})
-    : freshPlayerPerRange = freshPlayerPerRange ?? kIsWeb;
+  ///
+  /// Interruptions are handled like a music app: a phone call or another app's
+  /// short sound pauses the recitation and it goes on when that ends; another
+  /// app taking the sound for good, or headphones unplugged, pause it as if the
+  /// user had pressed pause. [interruptions] and [becomingNoisy] default to the
+  /// device's audio session (none on the web); tests pass their own.
+  QuranPlayer(
+    this.catalog, {
+    bool? freshPlayerPerRange,
+    Stream<AudioInterruptionEvent>? interruptions,
+    Stream<void>? becomingNoisy,
+  }) : freshPlayerPerRange = freshPlayerPerRange ?? kIsWeb {
+    if (interruptions != null || becomingNoisy != null) {
+      _listen(interruptions, becomingNoisy);
+    } else if (!kIsWeb) {
+      unawaited(
+        AudioSession.instance.then((s) {
+          if (!_disposed) {
+            _listen(s.interruptionEventStream, s.becomingNoisyEventStream);
+          }
+        }),
+      );
+    }
+  }
+
+  StreamSubscription<AudioInterruptionEvent>? _interruptionSub;
+  StreamSubscription<void>? _noisySub;
+  bool _disposed = false;
+
+  /// Held by a phone call or another app's short sound; goes on when it ends.
+  bool _interrupted = false;
+
+  void _listen(
+    Stream<AudioInterruptionEvent>? interruptions,
+    Stream<void>? becomingNoisy,
+  ) {
+    _interruptionSub = interruptions?.listen(_onInterruption);
+    _noisySub = becomingNoisy?.listen((_) {
+      if (isActive && !userPaused.value) _holdByUser();
+    });
+  }
+
+  /// A duck (a navigation prompt, a notification) is left to the system, which
+  /// lowers our volume itself. A pause (a call) holds the recitation until its
+  /// end; a loss for good ("unknown": another app plays music) becomes a user
+  /// pause, so ▶ brings it back and nothing starts by surprise.
+  void _onInterruption(AudioInterruptionEvent e) {
+    if (e.type == AudioInterruptionType.duck) return;
+    if (e.begin) {
+      if (!isActive || userPaused.value || _interrupted) return;
+      if (e.type == AudioInterruptionType.pause) {
+        _interrupted = true;
+        _player?.pause();
+        _silent.stop();
+      } else {
+        _holdByUser();
+      }
+      return;
+    }
+    if (!_interrupted) return;
+    _interrupted = false;
+    if (e.type == AudioInterruptionType.pause) {
+      _go();
+    } else {
+      userPaused.value = true;
+    }
+  }
+
+  void _holdByUser() {
+    _interrupted = false;
+    userPaused.value = true;
+    _player?.pause();
+    _silent.stop();
+  }
 
   /// Where the readers and clips come from.
   final AudioCatalog catalog;
@@ -253,7 +326,7 @@ class QuranPlayer {
   int _silentShift =
       0; // text-only mode: ms added to the stopwatch after a seek
 
-  bool get _held => _paused || userPaused.value;
+  bool get _held => _paused || userPaused.value || _interrupted;
 
   /// Whether a reading is going on.
   bool get isActive => position.value != null;
@@ -271,6 +344,7 @@ class QuranPlayer {
     _loop = loop;
     _reciter = catalog.reciter(reciterId);
     _paused = false;
+    _interrupted = false;
     userPaused.value = paused;
     _queuePlays = 1;
     await _startRange(start.clamp(0, queue.length - 1), ++_session);
@@ -279,6 +353,7 @@ class QuranPlayer {
   /// Stops the reading; [position] becomes null.
   Future<void> stop() async {
     _session++;
+    _interrupted = false;
     _clip = null;
     _gap
       ..stop()
@@ -309,6 +384,12 @@ class QuranPlayer {
   /// Pause / resume by the user.
   void togglePause() {
     if (!isActive) return;
+    if (_interrupted) {
+      _interrupted = false;
+      userPaused.value = false;
+      _go();
+      return;
+    }
     userPaused.value = !userPaused.value;
     if (userPaused.value) {
       _player?.pause();
@@ -393,6 +474,9 @@ class QuranPlayer {
   /// Releases the audio player; the player is not used again.
   Future<void> dispose() async {
     _session++;
+    _disposed = true;
+    await _interruptionSub?.cancel();
+    await _noisySub?.cancel();
     await _stateSub?.cancel();
     await _player?.dispose();
     position.dispose();
@@ -571,7 +655,7 @@ class QuranPlayer {
       r.from == 1 && clip.from == 1 && clip.basmalaEnd != null;
 
   AudioPlayer _newPlayer() {
-    final p = AudioPlayer()
+    final p = AudioPlayer(handleInterruptions: false)
       ..setVolume(volume.value)
       ..setSpeed(speed.value);
     _stateSub = p.playerStateStream.listen((s) {
