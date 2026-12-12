@@ -8,9 +8,11 @@ import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 /// through just_audio's own backends; Windows and Linux through media_kit's, whose
 /// native libraries the app adds (`media_kit_libs_windows_audio`,
 /// `media_kit_libs_linux`; see the README).
-/// On iOS the audio session is set to music, so the recitation goes on with
-/// the screen locked and the silent switch on (with `UIBackgroundModes`
-/// `audio` in the app's Info.plist).
+/// On iOS and Android the audio session is set to music: on iOS the
+/// recitation goes on with the screen locked and the silent switch on (with
+/// `UIBackgroundModes` `audio` in the app's Info.plist); on both, playing takes
+/// the device's audio focus, so calls and other apps pause it (see
+/// `QuranPlayer`).
 void initQuranSync() {
   JustAudioMediaKit.ensureInitialized(
     linux: true,
@@ -19,7 +21,9 @@ void initQuranSync() {
     iOS: false,
     macOS: false,
   );
-  if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+  if (!kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.iOS ||
+          defaultTargetPlatform == TargetPlatform.android)) {
     unawaited(
       AudioSession.instance.then(
         (AudioSession s) =>

@@ -1,3 +1,11 @@
+## 0.3.1
+- Interruptions handled like a music app: a phone call or another app's short sound pauses the
+  recitation and it goes on when that ends (also when the next range starts during the call);
+  another app taking the sound for good, or headphones unplugged, pause it until ▶; a navigation
+  prompt only lowers the volume (by the system). `QuranPlayer(interruptions:, becomingNoisy:)`
+  for tests.
+- `initQuranSync` sets the audio session to music on Android too (it was iOS only).
+
 ## 0.3.0
 First release on pub.dev.
 
