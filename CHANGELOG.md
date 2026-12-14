@@ -1,3 +1,7 @@
+## 0.3.3
+- Braces on every `if` body (pub.dev static analysis: no lint notes left); `analysis_options.yaml`
+  keeps that rule on.
+
 ## 0.3.2
 - `QuranReaderStyle(partBox:)`: a see-through box behind each part of the reader on its own (the
   surah name, its Arabic name, the Arabic, the meal), hugging the text, so a photo behind the

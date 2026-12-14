@@ -147,8 +147,9 @@ class _QuranReaderViewState extends State<QuranReaderView> {
     final p = widget.position.value;
     if (p == null) return setState(() {});
     final key = (p.surah, p.ayah);
-    if (_ayah != null && (_ayah!.surah, _ayah!.number) == key)
+    if (_ayah != null && (_ayah!.surah, _ayah!.number) == key) {
       return setState(() {});
+    }
     if (_loading == key) return;
     _loading = key;
     widget.text.ayah(p.surah, p.ayah).then((a) {
@@ -384,13 +385,14 @@ class _AyahLineBox extends RenderBox {
       );
       at += w.length + 1;
     }
-    if (l.end != null)
+    if (l.end != null) {
       spans.add(
         TextSpan(
           text: l.end,
           style: l.style.copyWith(color: c.muted),
         ),
       );
+    }
     return TextSpan(children: spans);
   }
 

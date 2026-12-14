@@ -402,8 +402,9 @@ class QuranPlayer {
   /// Reads the current ayah again from its start.
   void replayAyah() {
     final p = position.value;
-    if (p != null)
+    if (p != null) {
       _seekToAyah(p.basmala ? _queue[rangeIndex.value].from : p.ayah);
+    }
   }
 
   /// Next ayah (into the next range at the end of this one).
@@ -629,8 +630,9 @@ class QuranPlayer {
     }
     for (final c in clips) {
       final local = c.download ? localFile?.call(reciter, c) : null;
-      if (local != null)
+      if (local != null) {
         return (clip: c, kind: QuranAudioSource.downloaded, path: local);
+      }
     }
     final online = clips.where((c) => c.url != null).firstOrNull;
     if (online == null) return null;
@@ -818,8 +820,9 @@ class QuranPlayer {
       return Duration(milliseconds: wait.inMilliseconds.clamp(40, 1000));
     }
     // Text only.
-    if (_silentAyahEnds.isEmpty)
+    if (_silentAyahEnds.isEmpty) {
       return const Duration(milliseconds: 500); // plan still loading
+    }
     final ms = _silentMs;
     if (_silent.isRunning) {
       final back = _repeatTarget(r, ms, (a) => _silentAyahEnds[a - r.from]);
