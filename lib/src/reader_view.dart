@@ -23,6 +23,7 @@ class QuranReaderStyle {
     this.arabicScale = 1,
     this.highlight,
     this.highlightPill = true,
+    this.partBox,
   });
 
   /// Arabic and meal ink.
@@ -69,6 +70,11 @@ class QuranReaderStyle {
   /// The Arabic's size beside the meal's: above 1 the Arabic grows while the
   /// meal keeps its size, below 1 it shrinks.
   final double arabicScale;
+
+  /// A see-through box behind each part on its own — the surah name, its
+  /// Arabic name, the Arabic and the meal — hugging the text, so a photo
+  /// behind the reader shows between them (null = no boxes, as before).
+  final Color? partBox;
 }
 
 /// The ayah being recited: Arabic with the current word highlighted, the meal below.
@@ -161,11 +167,26 @@ class _QuranReaderViewState extends State<QuranReaderView> {
     return LayoutBuilder(builder: (context, box) => _layout(box.biggest, p, a));
   }
 
-  Widget _layout(Size box, ReadingPosition p, Ayah a) {
+  Widget _layout(Size outer, ReadingPosition p, Ayah a) {
     final s = widget.style;
     final info = widget.text.surah(a.surah);
-    final short = math.min(box.width, box.height * 1.6);
+    final short = math.min(outer.width, outer.height * 1.6);
     final headerSize = (short * .032).clamp(12.0, 34.0);
+    // With part boxes the text keeps clear of the edges by the boxes' margin.
+    final partBox = s.partBox;
+    final edge = partBox == null
+        ? EdgeInsets.zero
+        : EdgeInsets.symmetric(
+            horizontal: headerSize * _PartBox.side,
+            vertical: headerSize * _PartBox.top,
+          );
+    final box = Size(
+      math.max(0, outer.width - edge.horizontal),
+      math.max(0, outer.height - edge.vertical),
+    );
+    Widget part(Widget child) => partBox == null
+        ? child
+        : _PartBox(color: partBox, unit: headerSize, child: child);
     final header = s.showHeader ? headerSize * 2.4 : 0.0;
     final words = p.basmala ? _basmala : a.words;
     final current = p.basmala ? 0 : p.word;
@@ -186,7 +207,7 @@ class _QuranReaderViewState extends State<QuranReaderView> {
     final fit = _ArabicFit.of(words, arabicBox, s, maxSize: split.arabicSize);
     final page = fit.pageOf(current);
 
-    return Column(
+    final column = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (s.showHeader)
@@ -195,27 +216,35 @@ class _QuranReaderViewState extends State<QuranReaderView> {
             child: Row(
               children: [
                 Expanded(
-                  child: Text(
-                    p.basmala
-                        ? info.name(widget.lang)
-                        : '${info.name(widget.lang)} · ${a.number}${fit.pages.length > 1 ? '  (${page + 1}/${fit.pages.length})' : ''}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: s.accent,
-                      fontSize: headerSize,
-                      fontFamily: s.mealFontFamily,
-                      letterSpacing: .5,
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: part(
+                      Text(
+                        p.basmala
+                            ? info.name(widget.lang)
+                            : '${info.name(widget.lang)} · ${a.number}${fit.pages.length > 1 ? '  (${page + 1}/${fit.pages.length})' : ''}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: s.accent,
+                          fontSize: headerSize,
+                          fontFamily: s.mealFontFamily,
+                          letterSpacing: .5,
+                        ),
+                      ),
                     ),
                   ),
                 ),
-                Text(
-                  info.arabic,
-                  textDirection: TextDirection.rtl,
-                  style: TextStyle(
-                    // Plain Arabic (not Quran script): the platform's Arabic face renders it fully.
-                    color: s.muted,
-                    fontSize: headerSize * 1.1,
+                if (partBox != null) SizedBox(width: headerSize),
+                part(
+                  Text(
+                    info.arabic,
+                    textDirection: TextDirection.rtl,
+                    style: TextStyle(
+                      // Plain Arabic (not Quran script): the platform's Arabic face renders it fully.
+                      color: s.muted,
+                      fontSize: headerSize * 1.1,
+                    ),
                   ),
                 ),
               ],
@@ -235,25 +264,30 @@ class _QuranReaderViewState extends State<QuranReaderView> {
                   : null,
               style: fit.style,
               colors: s,
+              boxUnit: headerSize,
             ),
           ),
         ),
         if (meal.isNotEmpty) ...[
-          Container(
-            height: 1,
-            margin: EdgeInsets.symmetric(
-              horizontal: box.width * .2,
-              vertical: 3,
+          if (partBox != null)
+            const SizedBox(height: 7)
+          else
+            Container(
+              height: 1,
+              margin: EdgeInsets.symmetric(
+                horizontal: box.width * .2,
+                vertical: 3,
+              ),
+              color: s.muted.withValues(alpha: .25),
             ),
-            color: s.muted.withValues(alpha: .25),
-          ),
           SizedBox(
             height: mealBox.height - 7,
-            child: _Meal(meal, split.mealSize, s),
+            child: _Meal(meal, split.mealSize, s, unit: headerSize),
           ),
         ],
       ],
     );
+    return partBox == null ? column : Padding(padding: edge, child: column);
   }
 
   /// "۝" with the ayah number in Arabic-Indic digits.
@@ -272,9 +306,13 @@ class _AyahLine extends LeafRenderObjectWidget {
     required this.end,
     required this.style,
     required this.colors,
+    required this.boxUnit,
   });
 
   final List<String> words;
+
+  /// The size the part box's margins are counted in (see [_PartBox]).
+  final double boxUnit;
 
   /// Index in [words] of the word being recited; -1 = none on this page.
   final int current;
@@ -351,6 +389,15 @@ class _AyahLineBox extends RenderBox {
   void paint(PaintingContext context, Offset offset) {
     final canvas = context.canvas;
     final origin = offset + Offset((size.width - _painter.width) / 2, 0);
+    final partBox = _line.colors.partBox;
+    if (partBox != null) {
+      _PartBox.paintAround(
+        canvas,
+        origin & Size(_painter.width, _painter.height),
+        partBox,
+        _line.boxUnit,
+      );
+    }
     final pill = _pill;
     if (pill != null && _line.colors.highlightPill) {
       final fontSize = _line.style.fontSize ?? 40;
@@ -463,21 +510,80 @@ class _ArabicFit {
 
 /// The meal under the Arabic, in a size close to the Arabic's.
 class _Meal extends StatelessWidget {
-  const _Meal(this.text, this.size, this.s);
+  const _Meal(this.text, this.size, this.s, {required this.unit});
 
   final String text;
   final double size;
   final QuranReaderStyle s;
+  final double unit;
 
   @override
-  Widget build(BuildContext context) => Center(
-    child: Text(
+  Widget build(BuildContext context) {
+    final Widget t = Text(
       text,
       textAlign: TextAlign.center,
       style: _mealStyle(s, size),
       overflow: TextOverflow.fade,
-    ),
-  );
+      textWidthBasis: TextWidthBasis.longestLine,
+    );
+    final box = s.partBox;
+    return Center(
+      child: box == null ? t : _PartBox(color: box, unit: unit, child: t),
+    );
+  }
+}
+
+/// A rounded see-through box painted around [child] — a little wider and
+/// taller than it, outside its bounds, so it never changes the layout (the
+/// reader leaves that margin free at its edges).
+class _PartBox extends StatelessWidget {
+  const _PartBox({
+    required this.color,
+    required this.unit,
+    required this.child,
+  });
+
+  /// The margins and corner, in [unit]s (the header's text size).
+  static const side = .7;
+  static const top = .35;
+  static const corner = .6;
+
+  final Color color;
+  final double unit;
+  final Widget child;
+
+  static void paintAround(Canvas canvas, Rect r, Color color, double unit) =>
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTRB(
+            r.left - unit * side,
+            r.top - unit * top,
+            r.right + unit * side,
+            r.bottom + unit * top,
+          ),
+          Radius.circular(unit * corner),
+        ),
+        Paint()..color = color,
+      );
+
+  @override
+  Widget build(BuildContext context) =>
+      CustomPaint(painter: _PartBoxPainter(color, unit), child: child);
+}
+
+class _PartBoxPainter extends CustomPainter {
+  _PartBoxPainter(this.color, this.unit);
+
+  final Color color;
+  final double unit;
+
+  @override
+  void paint(Canvas canvas, Size size) =>
+      _PartBox.paintAround(canvas, Offset.zero & size, color, unit);
+
+  @override
+  bool shouldRepaint(_PartBoxPainter old) =>
+      old.color != color || old.unit != unit;
 }
 
 TextStyle _mealStyle(QuranReaderStyle s, double size) => TextStyle(
