@@ -204,7 +204,17 @@ class _QuranReaderViewState extends State<QuranReaderView> {
     final arabicBox = Size(body.width, split.arabicHeight);
     final mealBox = Size(body.width, split.mealHeight + 7);
 
-    final fit = _ArabicFit.of(words, arabicBox, s, maxSize: split.arabicSize);
+    // In a part box the Arabic keeps clear of the box's edges, so the marks
+    // above the line and the highlight stay inside it.
+    final arabicPad = partBox == null
+        ? 0.0
+        : split.arabicSize * _PartBox.arabic;
+    final fit = _ArabicFit.of(
+      words,
+      Size(arabicBox.width, math.max(0, arabicBox.height - 2 * arabicPad)),
+      s,
+      maxSize: split.arabicSize,
+    );
     final page = fit.pageOf(current);
 
     final column = Column(
@@ -252,8 +262,9 @@ class _QuranReaderViewState extends State<QuranReaderView> {
           ),
         SizedBox(
           height: arabicBox.height,
-          child: Center(
-            child: _AyahLine(
+          child: _center(
+            partBox == null,
+            _AyahLine(
               words: [for (final i in fit.pages[page]) words[i]],
               current: s.followWords
                   ? fit.pages[page].indexOf(current - 1)
@@ -289,6 +300,11 @@ class _QuranReaderViewState extends State<QuranReaderView> {
     );
     return partBox == null ? column : Padding(padding: edge, child: column);
   }
+
+  /// [child] centred (as before), or filling the area when it centres
+  /// itself (the boxed Arabic fills its area so its box does).
+  static Widget _center(bool center, Widget child) =>
+      center ? Center(child: child) : child;
 
   /// "۝" with the ayah number in Arabic-Indic digits.
   static String _ayahEnd(int n) =>
@@ -338,6 +354,7 @@ class _AyahLineBox extends RenderBox {
   final _painter = TextPainter(
     textDirection: TextDirection.rtl,
     textAlign: TextAlign.center,
+    textWidthBasis: TextWidthBasis.longestLine,
   );
   (int, int)? _pill; // character range of the current word
 
@@ -382,18 +399,42 @@ class _AyahLineBox extends RenderBox {
     _painter
       ..text = _span()
       ..layout(maxWidth: constraints.maxWidth);
-    size = constraints.constrain(Size(constraints.maxWidth, _painter.height));
+    // Boxed: the whole area (the box fills it, the text sits in its middle).
+    size = _line.colors.partBox != null && constraints.hasBoundedHeight
+        ? constraints.biggest
+        : constraints.constrain(Size(constraints.maxWidth, _painter.height));
   }
 
   @override
   void paint(PaintingContext context, Offset offset) {
     final canvas = context.canvas;
-    final origin = offset + Offset((size.width - _painter.width) / 2, 0);
     final partBox = _line.colors.partBox;
+    final origin =
+        offset +
+        Offset(
+          (size.width - _painter.width) / 2,
+          partBox == null ? 0 : (size.height - _painter.height) / 2,
+        );
     if (partBox != null) {
+      // The text and the room kept for the marks above the line (the
+      // layout left it free), as wide as the longest line, never past the
+      // area.
+      final room =
+          (_line.style.fontSize ?? 40) * _PartBox.arabic -
+          _line.boxUnit * _PartBox.top;
+      final top = math.max(offset.dy, origin.dy - room);
+      final bottom = math.min(
+        offset.dy + size.height,
+        origin.dy + _painter.height + room,
+      );
       _PartBox.paintAround(
         canvas,
-        origin & Size(_painter.width, _painter.height),
+        Rect.fromLTRB(
+          origin.dx,
+          top + _line.boxUnit * _PartBox.top,
+          origin.dx + _painter.width,
+          math.max(top, bottom - _line.boxUnit * _PartBox.top),
+        ),
         partBox,
         _line.boxUnit,
       );
@@ -547,6 +588,9 @@ class _PartBox extends StatelessWidget {
   static const side = .7;
   static const top = .35;
   static const corner = .6;
+
+  /// The Arabic's clearance from its box, in its own font size.
+  static const arabic = .6;
 
   final Color color;
   final double unit;

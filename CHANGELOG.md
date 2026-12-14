@@ -1,7 +1,8 @@
 ## 0.3.2
 - `QuranReaderStyle(partBox:)`: a see-through box behind each part of the reader on its own (the
   surah name, its Arabic name, the Arabic, the meal), hugging the text, so a photo behind the
-  reader shows between them. Off by default; nothing changes without it.
+  reader shows between them; the Arabic keeps room inside its box for the marks above the line
+  and the highlight, at every size. Off by default; nothing changes without it.
 
 ## 0.3.1
 - Interruptions handled like a music app: a phone call or another app's short sound pauses the
