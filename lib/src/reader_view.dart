@@ -17,12 +17,15 @@ class QuranReaderStyle {
     this.arabicFontFamily = 'AmiriQuran',
     this.arabicFontPackage = 'quran_sync',
     this.showHeader = true,
+    this.headerAtBottom = false,
     this.showMeal = true,
     this.followWords = true,
     this.textScale = 1,
     this.arabicScale = 1,
+    this.mealScale = 1,
     this.highlight,
     this.highlightPill = true,
+    this.partBox,
   });
 
   /// Arabic and meal ink.
@@ -55,6 +58,9 @@ class QuranReaderStyle {
   /// Shows the surah name and ayah number above the text.
   final bool showHeader;
 
+  /// Puts that line under the text instead of above it.
+  final bool headerAtBottom;
+
   /// Shows the meal under the Arabic.
   final bool showMeal;
 
@@ -62,20 +68,29 @@ class QuranReaderStyle {
   /// ayahs still turn their pages with the recitation).
   final bool followWords;
 
-  /// The reader's text size choice: multiplies the largest size the box allows
-  /// (smaller when the ayah needs it to fit).
+  /// The reader's text size choice, for the Arabic and the meal together:
+  /// multiplies the size that suits the box. An ayah too long for it is read
+  /// in pages rather than in tiny letters.
   final double textScale;
 
-  /// The Arabic's size beside the meal's: above 1 the Arabic grows while the
-  /// meal keeps its size, below 1 it shrinks.
+  /// The Arabic's own size: the meal keeps its size.
   final double arabicScale;
+
+  /// The meal's own size: the Arabic keeps its size.
+  final double mealScale;
+
+  /// One see-through box behind the Arabic and its meal (and a small one
+  /// behind each name of the header line), so the text reads over a photo
+  /// (null = no boxes).
+  final Color? partBox;
 }
 
 /// The ayah being recited: Arabic with the current word highlighted, the meal below.
 ///
 /// Responsive: every size is derived from the box it gets (phone, tablet, desktop,
-/// TV, portrait or landscape). Long ayahs are split into pages that fit, and only
-/// the page holding the current word is shown.
+/// TV, portrait or landscape). A long ayah is split into pages, its meal with it
+/// (at the pause marks and the punctuation where possible), and the page holding
+/// the current word is shown: no text is ever cut off or too small to read.
 class QuranReaderView extends StatefulWidget {
   /// The view of [text] at [position], meal in [lang].
   const QuranReaderView({
@@ -85,6 +100,8 @@ class QuranReaderView extends StatefulWidget {
     required this.lang,
     this.style = const QuranReaderStyle(),
     this.idle,
+    this.caption,
+    this.page,
   });
 
   /// The Quran text.
@@ -101,6 +118,14 @@ class QuranReaderView extends StatefulWidget {
 
   /// Shown while nothing is being read.
   final Widget? idle;
+
+  /// A short muted text after the surah and ayah in the header line (the
+  /// reciter, "loading" …).
+  final String? caption;
+
+  /// Told which page of the ayah is shown: (page from 1, pages), for a host
+  /// that draws its own header.
+  final ValueNotifier<(int, int)>? page;
 
   @override
   State<QuranReaderView> createState() => _QuranReaderViewState();
@@ -141,8 +166,9 @@ class _QuranReaderViewState extends State<QuranReaderView> {
     final p = widget.position.value;
     if (p == null) return setState(() {});
     final key = (p.surah, p.ayah);
-    if (_ayah != null && (_ayah!.surah, _ayah!.number) == key)
+    if (_ayah != null && (_ayah!.surah, _ayah!.number) == key) {
       return setState(() {});
+    }
     if (_loading == key) return;
     _loading = key;
     widget.text.ayah(p.surah, p.ayah).then((a) {
@@ -158,100 +184,130 @@ class _QuranReaderViewState extends State<QuranReaderView> {
     if (p == null || a == null || (a.surah, a.number) != (p.surah, p.ayah)) {
       return widget.idle ?? const SizedBox.shrink();
     }
-    return LayoutBuilder(builder: (context, box) => _layout(box.biggest, p, a));
+    // What the meal really inherits (family, letter spacing, bold text), so it
+    // is measured exactly as it is drawn.
+    var base = DefaultTextStyle.of(context).style;
+    if (MediaQuery.maybeBoldTextOf(context) ?? false) {
+      base = base.copyWith(fontWeight: FontWeight.bold);
+    }
+    return LayoutBuilder(
+      builder: (context, box) => _layout(box.biggest, p, a, base),
+    );
   }
 
-  Widget _layout(Size box, ReadingPosition p, Ayah a) {
+  void _tellPage(int page, int pages) {
+    final told = widget.page;
+    if (told == null || told.value == (page, pages)) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) told.value = (page, pages);
+    });
+  }
+
+  Widget _layout(Size outer, ReadingPosition p, Ayah a, TextStyle base) {
     final s = widget.style;
-    final info = widget.text.surah(a.surah);
-    final short = math.min(box.width, box.height * 1.6);
-    final headerSize = (short * .032).clamp(12.0, 34.0);
-    final header = s.showHeader ? headerSize * 2.4 : 0.0;
+    final short = math.min(outer.width, outer.height * 1.6);
+    final unit = (short * .032).clamp(14.0, 34.0);
+    final header = s.showHeader ? unit * 2.2 : 0.0;
+    final boxed = s.partBox != null;
     final words = p.basmala ? _basmala : a.words;
     final current = p.basmala ? 0 : p.word;
     final meal = p.basmala || !s.showMeal ? '' : a.shownMeal(widget.lang);
-
-    // Arabic gets the larger share; the meal what is left (more when it is long).
-    final body = Size(box.width, math.max(0, box.height - header));
-    final split = _Split.of(
+    final side = boxed ? unit * .8 : 0.0;
+    final edge = boxed ? unit * .4 : 0.0;
+    final fit = _Fit.of(
       words,
       meal,
-      body,
+      Size(
+        math.max(1, outer.width - 2 * side),
+        math.max(1, outer.height - header - 2 * edge),
+      ),
       s,
-      maxSize: (short * .085).clamp(22.0, 120.0) * s.textScale * s.arabicScale,
+      base,
+      size: (short * .1).clamp(22.0, 140.0),
     );
-    final arabicBox = Size(body.width, split.arabicHeight);
-    final mealBox = Size(body.width, split.mealHeight + 7);
+    final at = fit.pageOf(current);
+    final page = fit.pages[at];
+    _tellPage(at + 1, fit.pages.length);
 
-    final fit = _ArabicFit.of(words, arabicBox, s, maxSize: split.arabicSize);
-    final page = fit.pageOf(current);
-
-    return Column(
+    final Widget passage = Column(
+      mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (s.showHeader)
-          SizedBox(
-            height: header,
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    p.basmala
-                        ? info.name(widget.lang)
-                        : '${info.name(widget.lang)} · ${a.number}${fit.pages.length > 1 ? '  (${page + 1}/${fit.pages.length})' : ''}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: s.accent,
-                      fontSize: headerSize,
-                      fontFamily: s.mealFontFamily,
-                      letterSpacing: .5,
-                    ),
-                  ),
-                ),
-                Text(
-                  info.arabic,
-                  textDirection: TextDirection.rtl,
-                  style: TextStyle(
-                    // Plain Arabic (not Quran script): the platform's Arabic face renders it fully.
-                    color: s.muted,
-                    fontSize: headerSize * 1.1,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        SizedBox(
-          height: arabicBox.height,
-          child: Center(
-            child: _AyahLine(
-              words: [for (final i in fit.pages[page]) words[i]],
-              current: s.followWords
-                  ? fit.pages[page].indexOf(current - 1)
-                  : -1,
-              started: s.followWords && (current > 0 || p.basmala),
-              end: !p.basmala && page == fit.pages.length - 1
-                  ? _ayahEnd(a.number)
-                  : null,
-              style: fit.style,
-              colors: s,
-            ),
-          ),
+        SizedBox(height: fit.arabicSize * _Fit.above),
+        _AyahLine(
+          words: [for (final i in page.words) words[i]],
+          current: s.followWords ? page.words.indexOf(current - 1) : -1,
+          started: s.followWords && (current > 0 || p.basmala),
+          end: !p.basmala && at == fit.pages.length - 1
+              ? _ayahEnd(a.number)
+              : null,
+          style: _arabicStyle(s, fit.arabicSize),
+          colors: s,
         ),
+        SizedBox(height: fit.arabicSize * _Fit.below),
         if (meal.isNotEmpty) ...[
           Container(
             height: 1,
-            margin: EdgeInsets.symmetric(
-              horizontal: box.width * .2,
-              vertical: 3,
-            ),
+            margin: EdgeInsets.symmetric(horizontal: outer.width * .2),
             color: s.muted.withValues(alpha: .25),
           ),
-          SizedBox(
-            height: mealBox.height - 7,
-            child: _Meal(meal, split.mealSize, s),
+          SizedBox(height: fit.mealSize * _Fit.mealGap),
+          Text(
+            page.meal,
+            textAlign: TextAlign.center,
+            textScaler: TextScaler.noScaling,
+            style: _mealStyle(s, fit.mealSize),
           ),
         ],
+      ],
+    );
+    final area = Expanded(
+      child: Center(
+        // Only a window too small for any text is ever scaled.
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: SizedBox(
+            width: outer.width,
+            child: boxed
+                ? DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: s.partBox,
+                      borderRadius: BorderRadius.circular(unit * .8),
+                    ),
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: side,
+                        vertical: edge,
+                      ),
+                      child: passage,
+                    ),
+                  )
+                : passage,
+          ),
+        ),
+      ),
+    );
+    final line = s.showHeader
+        ? SizedBox(
+            height: header,
+            child: _HeaderLine(
+              surah: p.basmala
+                  ? widget.text.surah(a.surah).name(widget.lang)
+                  : '${widget.text.surah(a.surah).name(widget.lang)} · ${a.number}'
+                        '${fit.pages.length > 1 ? '  (${at + 1}/${fit.pages.length})' : ''}',
+              arabic: widget.text.surah(a.surah).arabic,
+              caption: widget.caption,
+              size: unit,
+              style: s,
+            ),
+          )
+        : null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (line != null && !s.headerAtBottom) line,
+        area,
+        if (line != null && s.headerAtBottom) line,
       ],
     );
   }
@@ -259,6 +315,90 @@ class _QuranReaderViewState extends State<QuranReaderView> {
   /// "۝" with the ayah number in Arabic-Indic digits.
   static String _ayahEnd(int n) =>
       '۝${n.toString().split('').map((d) => String.fromCharCode(0x0660 + int.parse(d))).join()}';
+}
+
+/// The surah and ayah (with the host's caption) at one end, the surah's Arabic
+/// name at the other; over a photo each on its own small box.
+class _HeaderLine extends StatelessWidget {
+  const _HeaderLine({
+    required this.surah,
+    required this.arabic,
+    required this.caption,
+    required this.size,
+    required this.style,
+  });
+
+  final String surah;
+  final String arabic;
+  final String? caption;
+  final double size;
+  final QuranReaderStyle style;
+
+  @override
+  Widget build(BuildContext context) {
+    final caption = this.caption ?? '';
+    return Row(
+      children: [
+        Expanded(
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: _part(
+              Text.rich(
+                TextSpan(
+                  text: surah,
+                  children: [
+                    if (caption.isNotEmpty)
+                      TextSpan(
+                        text: '  ·  $caption',
+                        style: TextStyle(color: style.muted),
+                      ),
+                  ],
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textScaler: TextScaler.noScaling,
+                style: TextStyle(
+                  color: style.accent,
+                  fontSize: size,
+                  fontFamily: style.mealFontFamily,
+                  letterSpacing: .3,
+                ),
+              ),
+            ),
+          ),
+        ),
+        SizedBox(width: size),
+        _part(
+          Text(
+            arabic,
+            textDirection: TextDirection.rtl,
+            textScaler: TextScaler.noScaling,
+            style: TextStyle(
+              // Plain Arabic (not Quran script): the platform's Arabic face renders it fully.
+              color: style.muted,
+              fontSize: size * 1.1,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _part(Widget child) => style.partBox == null
+      ? child
+      : DecoratedBox(
+          decoration: BoxDecoration(
+            color: style.partBox,
+            borderRadius: BorderRadius.circular(size * .6),
+          ),
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: size * .7,
+              vertical: size * .15,
+            ),
+            child: child,
+          ),
+        );
 }
 
 /// The Arabic of one page: words already recited in full ink, the current word in
@@ -300,6 +440,7 @@ class _AyahLineBox extends RenderBox {
   final _painter = TextPainter(
     textDirection: TextDirection.rtl,
     textAlign: TextAlign.center,
+    textWidthBasis: TextWidthBasis.longestLine,
   );
   (int, int)? _pill; // character range of the current word
 
@@ -329,13 +470,14 @@ class _AyahLineBox extends RenderBox {
       );
       at += w.length + 1;
     }
-    if (l.end != null)
+    if (l.end != null) {
       spans.add(
         TextSpan(
           text: l.end,
           style: l.style.copyWith(color: c.muted),
         ),
       );
+    }
     return TextSpan(children: spans);
   }
 
@@ -389,96 +531,13 @@ class _AyahLineBox extends RenderBox {
   }
 }
 
-/// Font size and word pages for an ayah in a box; cached per ayah and size.
-class _ArabicFit {
-  _ArabicFit(this.style, this.pages);
-
-  final TextStyle style;
-  final List<List<int>> pages; // word indexes per page
-
-  static final _cache = <String, _ArabicFit>{};
-
-  int pageOf(int word) {
-    if (word <= 0) return 0;
-    for (var i = 0; i < pages.length; i++) {
-      if (pages[i].contains(word - 1)) return i;
-    }
-    return 0;
-  }
-
-  static _ArabicFit of(
-    List<String> words,
-    Size box,
-    QuranReaderStyle s, {
-    required double maxSize,
-  }) {
-    final key =
-        '${words.length}|${words.first}|${words.last}|${box.width.round()}x${box.height.round()}|$maxSize';
-    final hit = _cache[key];
-    if (hit != null) return hit;
-    if (_cache.length > 40) _cache.clear();
-    final minSize = math.max(16.0, maxSize * .55);
-    TextStyle styleAt(double size) => TextStyle(
-      fontFamily: s.arabicFontFamily,
-      package: s.arabicFontPackage,
-      fontSize: size,
-      height: 1.75,
-      color: s.text,
-    );
-    bool fits(List<int> idx, TextStyle st) {
-      final tp = TextPainter(
-        text: TextSpan(
-          text: '${idx.map((i) => words[i]).join(' ')} ۝٠٠٠',
-          style: st,
-        ),
-        textDirection: TextDirection.rtl,
-        textAlign: TextAlign.center,
-      )..layout(maxWidth: box.width);
-      final ok = tp.height <= box.height;
-      tp.dispose();
-      return ok;
-    }
-
-    final all = List<int>.generate(words.length, (i) => i);
-    // Largest size at which the whole ayah fits.
-    for (var size = maxSize; size >= minSize; size *= .92) {
-      final st = styleAt(size);
-      if (fits(all, st)) return _cache[key] = _ArabicFit(st, [all]);
-    }
-    // Too long: pages at the smallest size, as many words per page as fit.
-    final st = styleAt(minSize);
-    final pages = <List<int>>[];
-    var start = 0;
-    while (start < words.length) {
-      var end = start + 1;
-      while (end < words.length && fits(all.sublist(start, end + 1), st)) {
-        end++;
-      }
-      pages.add(all.sublist(start, end));
-      start = end;
-    }
-    return _cache[key] = _ArabicFit(st, pages);
-  }
-}
-
-/// The meal under the Arabic, in a size close to the Arabic's.
-class _Meal extends StatelessWidget {
-  const _Meal(this.text, this.size, this.s);
-
-  final String text;
-  final double size;
-  final QuranReaderStyle s;
-
-  @override
-  Widget build(BuildContext context) => Center(
-    child: Text(
-      text,
-      textAlign: TextAlign.center,
-      style: _mealStyle(s, size),
-      overflow: TextOverflow.fade,
-    ),
-  );
-}
+TextStyle _arabicStyle(QuranReaderStyle s, double size) => TextStyle(
+  fontFamily: s.arabicFontFamily,
+  package: s.arabicFontPackage,
+  fontSize: size,
+  height: 1.75,
+  color: s.text,
+);
 
 TextStyle _mealStyle(QuranReaderStyle s, double size) => TextStyle(
   color: s.text.withValues(alpha: .9),
@@ -487,92 +546,241 @@ TextStyle _mealStyle(QuranReaderStyle s, double size) => TextStyle(
   fontFamily: s.mealFontFamily,
 );
 
-/// How the body is shared: the largest Arabic size at which the whole ayah and its meal
-/// (at [mealRatio] of that size, which reads about as large) both fit. When even the
-/// smallest Arabic size does not fit, the meal keeps at most [_mealMax] of the height
-/// and the Arabic is paged in the rest.
-class _Split {
-  _Split(this.arabicSize, this.arabicHeight, this.mealSize, this.mealHeight);
+/// One page of an ayah: the indexes of its words and its part of the meal.
+typedef _Page = ({List<int> words, String meal});
+
+/// The sizes and pages of an ayah in a box: the fewest pages at which the
+/// Arabic and its part of the meal fit together at a readable size, then the
+/// largest size at which they do. Cached per ayah, box and style.
+class _Fit {
+  _Fit(this.arabicSize, this.mealSize, this.pages);
 
   final double arabicSize;
-  final double arabicHeight;
   final double mealSize;
-  final double mealHeight;
+  final List<_Page> pages;
 
   /// Amiri's letters read smaller than a Latin face at the same point size.
   static const mealRatio = .72;
-  static const _mealMax = .45;
-  static const _gap = 16.0;
-  static final _cache = <String, _Split>{};
 
-  static double _height(InlineSpan span, TextDirection dir, double width) {
-    final tp = TextPainter(
-      text: span,
-      textDirection: dir,
-      textAlign: TextAlign.center,
-    )..layout(maxWidth: width);
-    final h = tp.height;
-    tp.dispose();
-    return h;
+  /// Room for the marks above the Arabic and below it, in its font size.
+  static const above = .4;
+  static const below = .3;
+
+  /// Room between the hairline and the meal, in the meal's font size.
+  static const mealGap = .35;
+
+  /// How small the chosen size may get before the ayah takes another page; the
+  /// later ones only for a box where no page count is enough.
+  static const _floors = [.6, .4, .2];
+  static const _maxPages = 24;
+  static const _step = .95;
+
+  static final _pauses = RegExp('[ۖ-ۛ]');
+  static final _cache = <Object, _Fit>{};
+
+  int pageOf(int word) {
+    if (word <= 0) return 0;
+    final at = pages.indexWhere((p) => p.words.contains(word - 1));
+    return at < 0 ? 0 : at;
   }
 
-  static _Split of(
+  static _Fit of(
     List<String> words,
     String meal,
-    Size body,
-    QuranReaderStyle s, {
-    required double maxSize,
+    Size box,
+    QuranReaderStyle s,
+    TextStyle base, {
+    required double size,
   }) {
-    final key =
-        '${words.length}|${words.first}|${meal.hashCode}|${body.width.round()}x${body.height.round()}|$maxSize|${s.arabicScale}|${s.mealFontFamily}';
+    final key = (
+      words.join(' '),
+      meal,
+      box.width.round(),
+      box.height.round(),
+      (size, s.textScale, s.arabicScale, s.mealScale),
+      (s.arabicFontFamily, s.mealFontFamily, base),
+    );
     final hit = _cache[key];
     if (hit != null) return hit;
-    if (_cache.length > 60) _cache.clear();
-    final minSize = math.max(16.0, maxSize * .55);
-    final arabic = '${words.join(' ')} \u06DD٠٠٠';
-    double arabicH(double size) => _height(
-      TextSpan(
-        text: arabic,
-        style: TextStyle(
-          fontFamily: s.arabicFontFamily,
-          package: s.arabicFontPackage,
-          fontSize: size,
-          height: 1.75,
-        ),
-      ),
+    if (_cache.length > 40) _cache.clear();
+    return _cache[key] = _measure(words, meal, box, s, base, size);
+  }
+
+  static _Fit _measure(
+    List<String> words,
+    String meal,
+    Size box,
+    QuranReaderStyle s,
+    TextStyle base,
+    double size,
+  ) {
+    TextStyle arabicAt(double size) => _arabicStyle(s, size);
+    TextStyle mealAt(double size) => base.merge(_mealStyle(s, size));
+    // No word is ever broken: the longest one fits the line.
+    final arabic = _capped(
+      words.join(' '),
+      size * s.textScale * s.arabicScale,
+      arabicAt,
       TextDirection.rtl,
-      body.width,
+      box.width,
     );
-    double mealH(double size) => meal.isEmpty
-        ? 0
-        : _height(
-            TextSpan(text: meal, style: _mealStyle(s, size)),
-            TextDirection.ltr,
-            body.width,
-          );
-    final gap = meal.isEmpty ? 0.0 : _gap;
-    // The meal keeps its size when only the Arabic is scaled.
-    final ratio = mealRatio / s.arabicScale;
-    for (var size = maxSize; size >= minSize; size *= .93) {
-      final ha = arabicH(size);
-      final hm = mealH(size * ratio);
-      if (ha + hm + gap <= body.height) {
-        // Spare height goes to the Arabic box (it is centred there).
-        return _cache[key] = _Split(
-          size,
-          body.height - hm - gap,
-          size * ratio,
-          hm,
+    final mealSize = _capped(
+      meal,
+      size * mealRatio * s.textScale * s.mealScale,
+      mealAt,
+      TextDirection.ltr,
+      box.width,
+    );
+
+    bool fits(_Page page, double f) {
+      final a = arabic * f, m = mealSize * f;
+      var height = a * (above + below);
+      if (meal.isNotEmpty) {
+        height += 1 + m * mealGap;
+        height += _painted(
+          page.meal,
+          mealAt(m),
+          TextDirection.ltr,
+          box.width,
+          (t) => t.height,
         );
+        if (height > box.height) return false;
+      }
+      height += _painted(
+        '${page.words.map((i) => words[i]).join(' ')} ۝٠٠٠',
+        arabicAt(a),
+        TextDirection.rtl,
+        box.width,
+        (t) => t.height,
+      );
+      return height <= box.height;
+    }
+
+    final most = math.min(_maxPages, math.max(1, words.length));
+    late List<_Page> pages;
+    for (final floor in _floors) {
+      for (var n = 1; n <= most; n++) {
+        pages = _pagesOf(words, meal, n);
+        if (!pages.every((p) => fits(p, floor))) continue;
+        var f = 1.0;
+        while (f > floor && !pages.every((p) => fits(p, f))) {
+          f = math.max(floor, f * _step);
+        }
+        return _Fit(arabic * f, mealSize * f, pages);
       }
     }
-    // Long ayah: meal as large as fits its share, the Arabic paged in the rest.
-    var mealSize = minSize * ratio;
-    var hm = mealH(mealSize);
-    while (hm > body.height * _mealMax && mealSize > 10) {
-      mealSize *= .93;
-      hm = mealH(mealSize);
+    return _Fit(arabic * _floors.last, mealSize * _floors.last, pages);
+  }
+
+  static double _capped(
+    String text,
+    double size,
+    TextStyle Function(double) style,
+    TextDirection direction,
+    double width,
+  ) {
+    if (text.isEmpty) return size;
+    final longest = _painted(
+      text,
+      style(size),
+      direction,
+      double.infinity,
+      (t) => t.minIntrinsicWidth,
+    );
+    return longest <= width ? size : size * width / longest * .98;
+  }
+
+  static double _painted(
+    String text,
+    TextStyle style,
+    TextDirection direction,
+    double width,
+    double Function(TextPainter) read,
+  ) {
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textDirection: direction,
+      textAlign: TextAlign.center,
+    )..layout(maxWidth: width);
+    final value = read(painter);
+    painter.dispose();
+    return value;
+  }
+
+  /// [n] pages of about the same length: the Arabic is cut after a pause mark
+  /// where one is near, the meal at the same share of its text, after a full
+  /// stop or a comma where one is near.
+  static List<_Page> _pagesOf(List<String> words, String meal, int n) {
+    if (n == 1) {
+      return [(words: List.generate(words.length, (i) => i), meal: meal)];
     }
-    return _cache[key] = _Split(minSize, body.height - hm - gap, mealSize, hm);
+    final ends = <int>[];
+    var length = 0;
+    for (final w in words) {
+      ends.add(length += w.length + 1);
+    }
+    final mealEnds = [
+      for (var i = 0; i < meal.length; i++)
+        if (meal[i] == ' ') i,
+    ];
+    final pages = <_Page>[];
+    var from = 0, mealFrom = 0;
+    for (var page = 1; page <= n; page++) {
+      var to = words.length, mealTo = meal.length;
+      if (page < n) {
+        to =
+            1 +
+            _cut(
+              ends,
+              length * page / n,
+              from: from,
+              to: words.length - (n - page),
+              bonus: (i) => _pauses.hasMatch(words[i]) ? length / n * .2 : 0,
+            );
+        final first = mealEnds.indexWhere((e) => e > mealFrom);
+        if (first >= 0) {
+          mealTo =
+              mealEnds[_cut(
+                mealEnds,
+                meal.length * ends[to - 1] / length,
+                from: first,
+                to: mealEnds.length,
+                bonus: (i) => switch (meal[mealEnds[i] - 1]) {
+                  '.' || ';' || ':' || '!' || '?' => meal.length / n * .25,
+                  ',' || ')' || '”' || '"' => meal.length / n * .15,
+                  _ => 0,
+                },
+              )];
+        }
+      }
+      pages.add((
+        words: [for (var i = from; i < to; i++) i],
+        meal: meal.substring(mealFrom, mealTo).trim(),
+      ));
+      from = to;
+      mealFrom = mealTo;
+    }
+    return pages;
+  }
+
+  /// The index in [from]..[to] whose position is nearest [target], a good
+  /// place to stop counting as nearer by its [bonus].
+  static int _cut(
+    List<int> positions,
+    double target, {
+    required int from,
+    required int to,
+    required double Function(int) bonus,
+  }) {
+    var best = from;
+    var least = double.infinity;
+    for (var i = from; i < to; i++) {
+      final cost = (positions[i] - target).abs() - bonus(i);
+      if (cost < least) {
+        least = cost;
+        best = i;
+      }
+    }
+    return best;
   }
 }

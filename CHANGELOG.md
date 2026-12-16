@@ -1,3 +1,25 @@
+## 0.4.0
+- **A long meal is never cut off or tiny**: an ayah that does not fit at a readable size is read in
+  pages, and its meal turns with the Arabic (cut at pause marks and punctuation). The meal is
+  measured exactly as it is drawn (the app's font and letter spacing, bold text), and the system
+  text scale no longer pushes it out of its box; `textScale` sizes it.
+- `QuranReaderStyle(mealScale:)`: the meal's own size, beside `arabicScale`.
+- `QuranReaderStyle(headerAtBottom:)`: the surah line under the text.
+- `QuranReaderView(caption:)`: a short muted text in that line (the reciter);
+  `QuranReaderView(page:)`: tells the host which page of the ayah is shown.
+- `partBox` is now one box behind the Arabic and its meal together.
+- Short ayahs are drawn larger, so the text uses the space it has.
+
+## 0.3.3
+- Braces on every `if` body (pub.dev static analysis: no lint notes left); `analysis_options.yaml`
+  keeps that rule on.
+
+## 0.3.2
+- `QuranReaderStyle(partBox:)`: a see-through box behind each part of the reader on its own (the
+  surah name, its Arabic name, the Arabic, the meal), hugging the text, so a photo behind the
+  reader shows between them; the Arabic keeps room inside its box for the marks above the line
+  and the highlight, at every size. Off by default; nothing changes without it.
+
 ## 0.3.1
 - Interruptions handled like a music app: a phone call or another app's short sound pauses the
   recitation and it goes on when that ends (also when the next range starts during the call);

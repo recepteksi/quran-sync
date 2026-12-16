@@ -90,7 +90,7 @@ d.juzOf(2, 142);   // 2
 d.pageStart(604);  // (surah: 112, ayah: 1)
 
 // Look:
-const QuranReaderStyle(highlight: Colors.teal, highlightPill: false, arabicScale: 1.2);
+const QuranReaderStyle(highlight: Colors.teal, highlightPill: false, arabicScale: 1.2, mealScale: 1.5);
 
 // Offline: fetch all timings, then download the files your way.
 final r = catalog.reciter('qurancom_7') as QuranComReciter;
