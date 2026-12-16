@@ -195,6 +195,166 @@ void main() {
     tester.view.reset();
   });
 
+  /// What the reader shows at [word] of [ayah]: its meal, the meal's size,
+  /// and by how much the passage is higher than the room it has.
+  Future<(String, double, double)> shown(
+    WidgetTester tester,
+    QuranText q,
+    int ayah,
+    int word,
+    QuranReaderStyle style, {
+    ValueNotifier<(int, int)>? page,
+  }) async {
+    await tester.pumpWidget(
+      // A phone set to large, bold text, in an app whose theme spaces its
+      // letters, must not push the meal out of its box.
+      MediaQuery(
+        data: const MediaQueryData(
+          textScaler: TextScaler.linear(1.6),
+          boldText: true,
+        ),
+        child: Directionality(
+          textDirection: TextDirection.ltr,
+          child: DefaultTextStyle(
+            style: const TextStyle(letterSpacing: .25),
+            child: QuranReaderView(
+              text: q,
+              position: ValueNotifier(ReadingPosition(2, ayah, word: word)),
+              lang: QuranLang.tr,
+              style: style,
+              page: page,
+              key: UniqueKey(),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 5)),
+    );
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    final meal = tester.widget<Text>(
+      find.descendant(of: find.byType(FittedBox), matching: find.byType(Text)),
+    );
+    final fitted = tester.renderObject<RenderBox>(find.byType(FittedBox));
+    final column = tester.renderObject<RenderBox>(
+      find
+          .descendant(
+            of: find.byType(FittedBox),
+            matching: find.byType(SizedBox),
+          )
+          .first,
+    );
+    final room = tester.renderObject<RenderBox>(
+      find.ancestor(of: find.byType(FittedBox), matching: find.byType(Center)),
+    );
+    expect(fitted.size.height, lessThanOrEqualTo(room.size.height + .01));
+    return (
+      meal.data!,
+      meal.style!.fontSize!,
+      column.size.height - room.size.height,
+    );
+  }
+
+  Future<QuranText> bakara(WidgetTester tester) async =>
+      (await tester.runAsync(() async {
+        await (FontLoader('packages/quran_sync/AmiriQuran')..addFont(
+              File('assets/fonts/AmiriQuran-Regular.ttf')
+                  .readAsBytes()
+                  .then(ByteData.sublistView),
+            ))
+            .load();
+        final q = await QuranText.load(bundle: MealsBundle(), meals: testMeals);
+        await q.ayahs(1);
+        await q.ayahs(2);
+        return q;
+      }))!;
+
+  // A user's report (2026-12-16, a car screen): the text of long meals was not
+  // visible. It shrank to 10 px and was then cut off.
+  testWidgets('the whole meal of a long ayah is shown, at a readable size', (
+    tester,
+  ) async {
+    final q = await bakara(tester);
+    addTearDown(tester.view.reset);
+    tester.view.devicePixelRatio = 1;
+    for (final size in const [
+      Size(360, 560),
+      Size(844, 300),
+      Size(1024, 500),
+      Size(1600, 900),
+    ]) {
+      tester.view.physicalSize = size;
+      for (final (ayah, style) in [
+        (282, const QuranReaderStyle()),
+        (282, const QuranReaderStyle(mealScale: 2, headerAtBottom: true)),
+        (255, const QuranReaderStyle(arabicScale: 2, mealScale: .8)),
+        (102, const QuranReaderStyle(partBox: Color(0x99000000))),
+        (286, const QuranReaderStyle()),
+      ]) {
+        final why = '$size 2:$ayah';
+        final a = (await tester.runAsync(() => q.ayah(2, ayah)))!;
+        final page = ValueNotifier((0, 0));
+        final pages = <String>[];
+        for (var word = 1; word <= a.words.length; word++) {
+          final (meal, mealSize, over) = await shown(
+            tester,
+            q,
+            ayah,
+            word,
+            style,
+            page: page,
+          );
+          expect(over, lessThanOrEqualTo(.5), reason: '$why does not fit');
+          expect(mealSize, greaterThanOrEqualTo(9.5), reason: why);
+          if (pages.isEmpty || pages.last != meal) pages.add(meal);
+          expect(page.value.$1, pages.length, reason: '$why page $page');
+        }
+        expect(page.value.$2, pages.length, reason: why);
+        // Every page was seen and nothing is missing between them.
+        expect(pages.join(' '), a.shownMeal(QuranLang.tr), reason: why);
+      }
+    }
+  });
+
+  testWidgets('the Arabic and the meal each have their own size', (
+    tester,
+  ) async {
+    final q = await bakara(tester);
+    addTearDown(tester.view.reset);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1600, 1000);
+    Future<(double, double)> sizes(QuranReaderStyle style) async {
+      final (_, meal, _) = await shown(tester, q, 3, 1, style);
+      final arabic = tester
+          .getSize(
+            find.byWidgetPredicate((w) => '${w.runtimeType}' == '_AyahLine'),
+          )
+          .height;
+      return (arabic, meal);
+    }
+
+    final (a, m) = await sizes(const QuranReaderStyle(textScale: .4));
+    final (a2, m2) = await sizes(
+      const QuranReaderStyle(textScale: .4, mealScale: 1.3),
+    );
+    expect(m2, closeTo(m * 1.3, .01), reason: 'the meal grows');
+    expect(a2, a, reason: 'the Arabic keeps its size');
+  });
+
+  testWidgets('the surah line goes to the bottom when asked', (tester) async {
+    final q = await bakara(tester);
+    for (final bottom in [false, true]) {
+      await shown(tester, q, 255, 1, QuranReaderStyle(headerAtBottom: bottom));
+      final line = tester
+          .getCenter(find.textContaining('Bakara', findRichText: true).first)
+          .dy;
+      final text = tester.getCenter(find.byType(FittedBox)).dy;
+      expect(line > text, bottom);
+    }
+  });
+
   test(
     'pause holds the reading; replay, next and previous move by ayah',
     () async {
