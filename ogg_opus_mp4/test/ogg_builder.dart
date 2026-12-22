@@ -3,10 +3,14 @@ import 'dart:typed_data';
 
 /// An Ogg Opus file holding [packets] (20 ms each for the end position), the
 /// last [trim] samples marked as padding. Checksums are left at zero.
+/// With [holes] (packet number to samples missing before it) or a [start]
+/// position, each packet is a page of its own with its true end position.
 Uint8List oggOpus(
   List<Uint8List> packets, {
   int preSkip = 0,
   int trim = 0,
+  int start = 0,
+  Map<int, int> holes = const {},
   String magic = 'OpusHead',
 }) {
   final head = ByteData(19);
@@ -39,6 +43,14 @@ Uint8List oggOpus(
   final tags = ascii.encode('OpusTags');
   page([tags.length], tags, 0, 0);
 
+  if (holes.isNotEmpty || start > 0) {
+    var end = start;
+    for (var i = 0; i < packets.length; i++) {
+      end += (holes[i] ?? 0) + 960;
+      page(lacingOf(packets[i].length), packets[i], end, 0);
+    }
+    return out.toBytes();
+  }
   final lacing = [for (final p in packets) ...lacingOf(p.length)];
   final data = packets.expand((p) => p).toList();
   var at = 0;

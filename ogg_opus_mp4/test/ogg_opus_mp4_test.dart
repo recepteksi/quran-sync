@@ -41,6 +41,29 @@ void main() {
       expect(samples([31 << 3 | 3, 3]), 2880); // three of 20 ms
     });
 
+    // A 105-minute recording had four holes of 3 s: the end of it was 12 s off
+    // when only the packets were counted.
+    test('fills a hole in the recording, so later sound keeps its place', () {
+      final opus =
+          OggOpus.parse(oggOpus(packets, holes: {50: 142560, 80: 500}));
+      const filler = 142560 ~/ 960; // 148.5: the half is under one packet
+      expect(opus.packets, hasLength(120 + filler + 1));
+      expect(opus.packets[50].pieces.single, [0x08]);
+      expect(opus.packets[50 + filler].pieces.single, packets[50]);
+      expect(opus.playedSamples, (120 + filler + 1) * 960);
+    });
+
+    test('a recording cut out of a longer one starts at zero', () {
+      final opus = OggOpus.parse(oggOpus(packets, start: 48000 * 600));
+      expect(opus.packets, hasLength(120));
+      expect(opus.playedSamples, 120 * 960);
+    });
+
+    test('refuses a hole of more than an hour', () {
+      expect(() => OggOpus.parse(oggOpus(packets, holes: {5: 48000 * 3601})),
+          throwsA(isA<FormatException>()));
+    });
+
     test('refuses what is not one complete Opus stream', () {
       final good = oggOpus(packets);
       final throwsFormat = throwsA(isA<FormatException>());

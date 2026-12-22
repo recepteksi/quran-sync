@@ -29,6 +29,9 @@ In a browser, make a `Blob` of type `audio/mp4` from the result and give its obj
 
 `OggOpus.parse` gives the packets, channels, pre-skip and length if you need them yourself.
 
+A recording with holes (packets missing, the page positions jump) keeps its positions: the holes
+are filled with silent packets.
+
 ## Limits
 - One mono or stereo Opus stream per file; anything else throws a `FormatException`.
 - The whole file is in memory, and the result is a second copy of it.

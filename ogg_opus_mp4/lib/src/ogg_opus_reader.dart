@@ -6,7 +6,8 @@ class OggOpusPacket {
   const OggOpusPacket(this.pieces, this.samples);
 
   /// The packet's bytes, as views into the source (more than one when the
-  /// packet runs over a page boundary).
+  /// packet runs over a page boundary). A packet of a single byte stands for
+  /// sound missing from the source; decoders play it as silence.
   final List<Uint8List> pieces;
 
   /// Length in samples at 48 kHz.
@@ -17,6 +18,9 @@ class OggOpusPacket {
 }
 
 /// An Ogg Opus file taken apart (RFC 3533 and RFC 7845).
+///
+/// Where the page positions leave a hole between two packets, [packets] gets
+/// silent ones, so that counting packets gives the position in the recording.
 class OggOpus {
   OggOpus._(this.channels, this.preSkip, this.inputSampleRate, this.outputGain,
       this.packets, this._endGranule);
@@ -33,10 +37,12 @@ class OggOpus {
   /// Gain to apply when decoding, in 1/256 dB.
   final int outputGain;
 
-  /// The audio packets in order.
+  /// The audio packets in order, holes filled.
   final List<OggOpusPacket> packets;
 
   final int _endGranule;
+
+  static const _longestHole = 48000 * 3600;
 
   /// Samples at 48 kHz that are heard: without [preSkip] and the end padding.
   int get playedSamples {
@@ -56,6 +62,8 @@ class OggOpus {
     var headers = 0;
     int? serial;
     var endGranule = 0;
+    int? startGranule; // more than 0 in a piece cut out of a longer stream
+    var counted = 0;
     var at = 0;
     while (at < bytes.length) {
       if (at + 27 > bytes.length || view.getUint32(at) != 0x4f676753) {
@@ -75,7 +83,8 @@ class OggOpus {
       // Two 32-bit halves: the web has no 64-bit integers.
       final low = view.getUint32(at + 6, Endian.little);
       final high = view.getUint32(at + 10, Endian.little);
-      if (high != 0xffffffff) endGranule = high * 0x100000000 + low;
+      final granule = high == 0xffffffff ? null : high * 0x100000000 + low;
+      final before = packets.length;
       var start = data;
       for (var i = 0; i < segments; i++) {
         final lacing = bytes[at + 27 + i];
@@ -90,12 +99,26 @@ class OggOpus {
           head = _join(open);
         } else if (headers > 1) {
           packets.add(OggOpusPacket(open, _samples(open)));
+          counted += packets.last.samples;
         }
         headers++;
         open = [];
       }
       if (start < data) open.add(Uint8List.sublistView(bytes, start, data));
       at = data;
+      if (granule == null || packets.length == before) continue;
+      startGranule ??= granule > counted ? granule - counted : 0;
+      endGranule = granule - startGranule;
+      final hole = endGranule - counted;
+      if (hole > _longestHole) {
+        throw const FormatException('A hole of more than an hour');
+      }
+      if (hole > 0) {
+        final silence = _silence(packets[before]);
+        final filler = List.filled(hole ~/ silence.samples, silence);
+        packets.insertAll(before, filler);
+        counted += filler.length * silence.samples;
+      }
     }
     if (open.isNotEmpty) throw const FormatException('Last packet is cut');
     if (head == null ||
@@ -116,6 +139,15 @@ class OggOpus {
       packets,
       endGranule,
     );
+  }
+
+  /// One empty frame of the same kind as [packet]'s (RFC 6716, section 3.2.1).
+  static OggOpusPacket _silence(OggOpusPacket packet) {
+    final kind = packet.pieces.firstWhere((p) => p.isNotEmpty).first & 0xfc;
+    final pieces = [
+      Uint8List.fromList([kind])
+    ];
+    return OggOpusPacket(pieces, _samples(pieces));
   }
 
   static Uint8List _join(List<Uint8List> pieces) {
