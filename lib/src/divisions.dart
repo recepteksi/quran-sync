@@ -21,7 +21,7 @@ class QuranDivisions {
   factory QuranDivisions.parse(String json) {
     final j = jsonDecode(json) as Map<String, Object?>;
     List<AyahRef> refs(String key) => [
-      for (final p in (j[key] as List).cast<List>())
+      for (final p in (j[key] as List).cast<List<dynamic>>())
         (surah: p[0] as int, ayah: p[1] as int),
     ];
     return QuranDivisions._(

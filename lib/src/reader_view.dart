@@ -3,8 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
-import 'model.dart';
-import 'quran_text.dart';
+import 'package:quran_sync/src/model.dart';
+import 'package:quran_sync/src/quran_text.dart';
 
 /// Colours and type for [QuranReaderView]; the host passes its theme.
 class QuranReaderStyle {

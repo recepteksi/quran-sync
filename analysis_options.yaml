@@ -1,6 +1,23 @@
+# Lints for a published package: Flutter's recommended set plus the analyzer's
+# strict modes (no implicit dynamic casts, inference or raw generic types).
+#
+# very_good_analysis is the target for a published package (council standard),
+# but it raises ~300 findings here, some next to behaviour (unawaited futures,
+# catch clauses), so it comes in its own PR with each change tested.
+include: package:flutter_lints/flutter.yaml
+
 analyzer:
   exclude:
     - build/**
+    # Packages of their own, analyzed in their own folders (CI jobs).
+    - ogg_opus_mp4/**
+    - meals/**
+  language:
+    strict-casts: true
+    strict-inference: true
+    strict-raw-types: true
+
 linter:
   rules:
     - curly_braces_in_flow_control_structures
+    - always_use_package_imports

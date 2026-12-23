@@ -266,7 +266,7 @@ void main() {
       reciterId: 'r',
       paused: true,
     );
-    await player.tick();
+    player.tick();
     expect(
       player.position.value?.word,
       0,
@@ -276,7 +276,7 @@ void main() {
     await pumpEventQueue();
     audio.player.at(const Duration(milliseconds: 10));
     await pumpEventQueue();
-    await player.tick();
+    player.tick();
     expect(
       player.position.value?.word,
       1,
@@ -558,6 +558,7 @@ AudioCatalog _catalog({bool download = false}) {
 // Interruptions (owner, 2026-12-12): a call must stop the recitation and it
 // must go on when the call ends, like a music app; another app taking the
 // sound for good or unplugged headphones leave it paused until ▶.
+// ignore: library_private_types_in_public_api
 void interruptionTests(_FakeAudio Function() audio) {
   AudioInterruptionEvent begin(AudioInterruptionType t) =>
       AudioInterruptionEvent(true, t);
@@ -749,8 +750,9 @@ class _FakePlayer extends AudioPlayerPlatform {
   @override
   Future<LoadResponse> load(LoadRequest request) async {
     var m = request.audioSourceMessage;
-    if (m is ConcatenatingAudioSourceMessage)
+    if (m is ConcatenatingAudioSourceMessage) {
       m = m.children.single; // just_audio's one-item playlist
+    }
     final clipped = m is ClippingAudioSourceMessage;
     final uri = clipped ? m.child.uri : (m as UriAudioSourceMessage).uri;
     loaded.add(uri);

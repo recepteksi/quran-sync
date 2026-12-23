@@ -2,8 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 
-import 'model.dart';
-import 'translations.dart';
+import 'package:quran_sync/src/model.dart';
+import 'package:quran_sync/src/translations.dart';
 
 /// One ayah: Uthmani words (pause marks stay attached to their word) and, when the
 /// app supplies one, the meal.
