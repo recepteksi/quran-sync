@@ -679,6 +679,28 @@ void main() {
       expect(find.byType(FittedBox), findsWidgets);
     });
 
+    testWidgets('the basmala has no meal; the header is over the text', (
+      tester,
+    ) async {
+      final q = (await tester.runAsync(
+        () => QuranText.load(bundle: MealsBundle(), meals: testMeals),
+      ))!;
+      await tester.runAsync(() => Future.wait([q.ayahs(1), q.ayahs(112)]));
+      final meal = (await tester.runAsync(() => q.ayah(112, 1)))!
+          .mealIn(QuranLang.tr);
+      final at = ValueNotifier<ReadingPosition?>(
+        const ReadingPosition(112, 1, basmala: true),
+      );
+      await show(tester, q, at);
+      expect(find.text(meal), findsNothing);
+      at.value = const ReadingPosition(112, 1);
+      await tester.pump();
+      expect(
+        tester.getCenter(find.textContaining('· 1')).dy,
+        lessThan(tester.getCenter(find.text(meal)).dy),
+      );
+    });
+
     testWidgets('the host puts its own words in the header line', (
       tester,
     ) async {
