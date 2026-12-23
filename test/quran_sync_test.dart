@@ -126,7 +126,7 @@ void main() {
           ),
         );
         await tester.runAsync(
-          () => Future.delayed(const Duration(milliseconds: 20)),
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
         );
         await tester.pump();
         expect(tester.takeException(), isNull, reason: '$size 2:$ayah');
@@ -168,7 +168,7 @@ void main() {
         ),
       );
       await tester.runAsync(
-        () => Future.delayed(const Duration(milliseconds: 20)),
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
       );
       await tester.pump();
       // The Arabic line's height follows its font size; the meal is a plain Text.

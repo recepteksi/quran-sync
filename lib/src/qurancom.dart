@@ -3,8 +3,8 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
-import 'audio_catalog.dart';
-import 'model.dart';
+import 'package:quran_sync/src/audio_catalog.dart';
+import 'package:quran_sync/src/model.dart';
 
 /// A quran.com chapter recitation with word timings: [recitationId] and its names.
 class QuranComReader {

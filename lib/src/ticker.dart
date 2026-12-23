@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 
-import 'quran_player.dart';
+import 'package:quran_sync/src/quran_player.dart';
 
 /// For apps without a timer of their own: keeps [player]'s position moving while
 /// [child] is on screen, with one one-shot timer re-armed after every tick.

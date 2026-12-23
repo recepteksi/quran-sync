@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 
-import 'model.dart';
+import 'package:quran_sync/src/model.dart';
 
 /// Word timings of one ayah inside a clip, in ms on the clip's chapter timeline.
 class AyahTiming {
@@ -76,7 +76,7 @@ class Clip {
     bytes: j['bytes'] as int?,
     passage: j['passage'] as String?,
     ayahs: [
-      for (final a in (j['ayahs'] as List).cast<List>())
+      for (final a in (j['ayahs'] as List).cast<List<dynamic>>())
         AyahTiming(
           a[0] as int,
           a[1] as int,

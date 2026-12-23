@@ -279,7 +279,7 @@ void main() {
                       'verse_key': '2:$a',
                       'timestamp_from': a * 100000,
                       'timestamp_to': a * 100000 + 50000,
-                      'segments': [],
+                      'segments': <dynamic>[],
                     },
                 ],
               },

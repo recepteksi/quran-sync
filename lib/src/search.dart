@@ -1,5 +1,5 @@
-import 'model.dart';
-import 'quran_text.dart';
+import 'package:quran_sync/src/model.dart';
+import 'package:quran_sync/src/quran_text.dart';
 
 /// Where a [SearchHit] matched: the Arabic text, or the meal in [lang].
 class SearchHit {

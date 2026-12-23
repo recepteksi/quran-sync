@@ -5,8 +5,8 @@ import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 
-import 'audio_catalog.dart';
-import 'model.dart';
+import 'package:quran_sync/src/audio_catalog.dart';
+import 'package:quran_sync/src/model.dart';
 
 /// Where a range's sound comes from.
 enum QuranAudioSource {

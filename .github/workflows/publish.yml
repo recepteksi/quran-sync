@@ -1,0 +1,50 @@
+name: Publish to pub.dev
+
+# Automated publishing (OIDC): pub.dev trusts this repository's tag pushes, so
+# no credential lives anywhere. Each package needs it switched on once on its
+# pub.dev admin page, with the tag pattern below. https://dart.dev/tools/pub/automated-publishing
+#
+#   quran_sync     → tag quran_sync-v{{version}}
+#   ogg_opus_mp4   → tag ogg_opus_mp4-v{{version}}
+#
+# To release: bump the package's pubspec.yaml and CHANGELOG.md, merge, then
+#   git tag quran_sync-v0.4.1 && git push origin quran_sync-v0.4.1
+
+on:
+  push:
+    tags:
+      - 'quran_sync-v[0-9]+.[0-9]+.[0-9]+*'
+      - 'ogg_opus_mp4-v[0-9]+.[0-9]+.[0-9]+*'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # pub.dev OIDC
+    steps:
+      - uses: actions/checkout@v5
+      # setup-dart configures the pub.dev OIDC credentials; Flutter provides the SDK quran_sync needs.
+      - uses: dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91 # v1
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with:
+          channel: stable
+      - name: Which package, and does the tag match its version
+        id: pkg
+        run: |
+          tag="$GITHUB_REF_NAME"
+          name="${tag%-v*}"; version="${tag##*-v}"
+          dir=.; [ "$name" = ogg_opus_mp4 ] && dir=ogg_opus_mp4
+          actual="$(grep -m1 '^version:' "$dir/pubspec.yaml" | awk '{print $2}')"
+          [ "$actual" = "$version" ] || { echo "tag $tag != $name $actual" >&2; exit 1; }
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+      - working-directory: ${{ steps.pkg.outputs.dir }}
+        run: flutter pub get && dart pub publish --force
