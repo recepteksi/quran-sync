@@ -26,5 +26,5 @@ CI (`.github/workflows/ci.yml`) runs exactly these for both packages and analyze
 ## Releasing
 
 Bump the package's `pubspec.yaml` and `CHANGELOG.md`, merge to `main`, then push a tag
-`quran_sync-v<version>` or `ogg_opus_mp4-v<version>`. `publish.yml` runs CI and publishes through pub.dev's
+`quran_sync-v<version>`. (`ogg_opus_mp4` is hidden by the root `.pubignore` and is published from a copy outside the repo.) `publish.yml` runs CI and publishes through pub.dev's
 automated publishing (switched on per package by the owner on pub.dev). Never publish from a machine.

@@ -9,6 +9,9 @@ include: package:flutter_lints/flutter.yaml
 analyzer:
   exclude:
     - build/**
+    # Packages of their own, analyzed in their own folders (CI jobs).
+    - ogg_opus_mp4/**
+    - meals/**
   language:
     strict-casts: true
     strict-inference: true

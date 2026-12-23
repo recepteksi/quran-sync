@@ -44,7 +44,8 @@ jobs:
       - run: dart format --output=none --set-exit-if-changed lib test
       - run: dart analyze --fatal-infos
       - run: dart test
-      - run: dart pub publish --dry-run
+      # No publish dry-run: the root .pubignore hides this folder, so it is
+      # published from a copy outside the repository (see .pubignore).
 
   example:
     runs-on: ubuntu-latest
