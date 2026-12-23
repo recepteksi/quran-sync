@@ -456,6 +456,22 @@ void main() {
     }, hasLength(2));
   });
 
+  test(
+    'a word is lit from its first millisecond to the one before its end',
+    () {
+      const t = AyahTiming(1, 0, 1000, [1, 100, 200, 2, 200, 300]);
+      expect([99, 100, 199, 200, 299, 300].map(t.wordAt), [0, 1, 1, 2, 2, 0]);
+      expect([0, 99, 100, 199, 200, 299].map(t.nextChangeAfter), [
+        100,
+        100,
+        200,
+        200,
+        300,
+        300,
+      ], reason: 'never the moment itself, or the reading would not move on');
+    },
+  );
+
   test('only files meant for it are downloads, each once', () {
     Clip clip(int s, {String? url, bool? download}) => Clip.fromJson({
       's': s,
