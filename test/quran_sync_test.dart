@@ -1,6 +1,9 @@
+import 'dart:math' as math;
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -453,6 +456,39 @@ void main() {
     }, hasLength(2));
   });
 
+  test('only files meant for it are downloads, each once', () {
+    Clip clip(int s, {String? url, bool? download}) => Clip.fromJson({
+      's': s,
+      'from': 1,
+      'to': 3,
+      'url': url,
+      'download': download,
+      'ayahs': const <Object?>[],
+    });
+    expect(clip(1, url: 'a').download, isFalse);
+    final r = Reciter(
+      id: 'r',
+      names: const {},
+      clips: [
+        clip(1, url: 'a'),
+        clip(2, url: 'b', download: true),
+        clip(3, download: true),
+        clip(4, url: 'b', download: true),
+        clip(5, url: 'c', download: true),
+      ],
+    );
+    expect(r.downloads.map((c) => c.surah), [2, 5]);
+  });
+
+  test('a range holds its first and its last ayah, and no other surah', () {
+    const r = AyahRange(2, 3, 5);
+    expect(
+      [for (var a = 2; a <= 6; a++) r.contains(2, a)],
+      [false, true, true, true, false],
+    );
+    expect(r.contains(3, 4), isFalse);
+  });
+
   test('a catalog from the assets, with other readers after its own', () async {
     final c = await AudioCatalog.load('audio', _Index());
     expect(c.reciters.single.id, 'own');
@@ -516,13 +552,15 @@ void main() {
       await tester.pumpWidget(
         Directionality(
           textDirection: TextDirection.ltr,
-          child: QuranReaderView(
-            text: q,
-            position: at,
-            lang: QuranLang.tr,
-            style: style,
-            caption: caption,
-            idle: const Text('idle'),
+          child: RepaintBoundary(
+            child: QuranReaderView(
+              text: q,
+              position: at,
+              lang: QuranLang.tr,
+              style: style,
+              caption: caption,
+              idle: const Text('idle'),
+            ),
           ),
         ),
       );
@@ -611,6 +649,173 @@ void main() {
         reason: 'the long twin needs pages of its own',
       );
     });
+
+    // What is seen, by the colour of its pixels: ink 1 = read, 2 = the word now
+    // recited, 3 = still to come, 4 = the end sign, 5 = the pill behind the word.
+    Future<Map<int, ({int left, int right})>> drawn(WidgetTester tester) async {
+      final line = find.byWidgetPredicate(
+        (w) => '${w.runtimeType}' == '_AyahLine',
+      );
+      final box = tester.renderObject<RenderRepaintBoundary>(
+        find.ancestor(of: line, matching: find.byType(RepaintBoundary)).first,
+      );
+      return (await tester.runAsync(() async {
+        final image = await box.toImage();
+        final data = (await image.toByteData())!;
+        int ink(int x, int y) {
+          if (x >= image.width || y >= image.height) return 0;
+          final at = (y * image.width + x) * 4;
+          return switch ((
+            data.getUint8(at),
+            data.getUint8(at + 1),
+            data.getUint8(at + 2),
+          )) {
+            (255, 255, 255) => 1,
+            (255, 0, 0) => 2,
+            (> 125 && < 130, > 125 && < 130, > 125 && < 130) => 3,
+            (0, 0, 255) => 4,
+            (> 38 && < 44, 0, 0) => 5,
+            _ => 0,
+          };
+        }
+
+        final seen = <int, ({int left, int right})>{};
+        for (var y = 0; y < image.height; y++) {
+          for (var x = 0; x < image.width; x++) {
+            // Not the soft edge of a letter, which is one pixel of any shade.
+            final here = ink(x, y);
+            if (here == 0 || ink(x + 2, y) != here || ink(x, y + 2) != here) {
+              continue;
+            }
+            final was = seen[here] ?? (left: x, right: x);
+            seen[here] = (
+              left: math.min(was.left, x),
+              right: math.max(was.right, x),
+            );
+          }
+        }
+        image.dispose();
+        return seen;
+      }))!;
+    }
+
+    const inks = QuranReaderStyle(
+      text: Color(0xFFFFFFFF),
+      highlight: Color(0xFFFF0000),
+      muted: Color(0xFF0000FF),
+      showHeader: false,
+      showMeal: false,
+    );
+
+    Future<ValueNotifier<ReadingPosition?>> ikhlas(
+      WidgetTester tester, {
+      QuranReaderStyle style = inks,
+    }) async {
+      final q = (await tester.runAsync(QuranText.load))!;
+      await tester.runAsync(() => Future.wait([q.ayahs(1), q.ayahs(112)]));
+      final at = ValueNotifier<ReadingPosition?>(const ReadingPosition(112, 1));
+      await show(tester, q, at, style: style);
+      return at;
+    }
+
+    testWidgets('the word being recited is lit, from right to left', (
+      tester,
+    ) async {
+      final at = await ikhlas(tester);
+      expect((await drawn(tester)).keys.toSet(), {1, 4}, reason: 'not begun');
+
+      at.value = const ReadingPosition(112, 1, word: 1);
+      await tester.pump();
+      final first = await drawn(tester);
+      expect(first.keys.toSet(), {2, 3, 4, 5});
+      expect(first[2]!.left, greaterThan(first[3]!.right));
+      expect(first[5]!.left, lessThan(first[2]!.left), reason: 'around it');
+      expect(first[5]!.right, greaterThan(first[2]!.right));
+      expect(first[4]!.right, lessThan(first[3]!.left), reason: 'the end');
+
+      at.value = const ReadingPosition(112, 1, word: 2);
+      await tester.pump();
+      final second = await drawn(tester);
+      expect(second.keys.toSet(), {1, 2, 3, 4, 5});
+      expect(second[1]!.left, greaterThan(second[2]!.right));
+      expect(second[2]!.left, greaterThan(second[3]!.right));
+      expect(second[5]!.left, lessThan(second[2]!.left));
+      expect(second[5]!.right, lessThan(second[1]!.right));
+
+      at.value = const ReadingPosition(112, 1, word: 4);
+      await tester.pump();
+      expect((await drawn(tester)).keys.toSet(), {1, 2, 4, 5}, reason: 'last');
+
+      // In the middle of its line, whatever its length.
+      final whole = await drawn(tester);
+      final right = 800 - whole.values.map((v) => v.right).reduce(math.max);
+      final left = whole.values.map((v) => v.left).reduce(math.min);
+      expect((right - left).abs(), lessThan(60));
+    });
+
+    testWidgets('the basmala has no lit word and no ayah sign', (tester) async {
+      final at = await ikhlas(tester);
+      at.value = const ReadingPosition(112, 1, basmala: true);
+      await tester.pump();
+      expect((await drawn(tester)).keys.toSet(), {1});
+    });
+
+    testWidgets('without the pill, and without following at all', (
+      tester,
+    ) async {
+      final at = await ikhlas(
+        tester,
+        style: const QuranReaderStyle(
+          text: Color(0xFFFFFFFF),
+          highlight: Color(0xFFFF0000),
+          muted: Color(0xFF0000FF),
+          showHeader: false,
+          showMeal: false,
+          highlightPill: false,
+        ),
+      );
+      at.value = const ReadingPosition(112, 1, word: 1);
+      await tester.pump();
+      expect((await drawn(tester)).keys.toSet(), {2, 3, 4});
+
+      final still = await ikhlas(
+        tester,
+        style: const QuranReaderStyle(
+          text: Color(0xFFFFFFFF),
+          highlight: Color(0xFFFF0000),
+          muted: Color(0xFF0000FF),
+          showHeader: false,
+          showMeal: false,
+          followWords: false,
+        ),
+      );
+      still.value = const ReadingPosition(112, 1, word: 2);
+      await tester.pump();
+      expect((await drawn(tester)).keys.toSet(), {1, 4});
+    });
+
+    // Next and back again while paused: the ayah in between came late, took
+    // the place of the one wanted, and the screen stayed empty.
+    testWidgets('back before the other ayah was loaded: still shown', (
+      tester,
+    ) async {
+      final bundle = _Slow();
+      final q = (await tester.runAsync(() => QuranText.load(bundle: bundle)))!;
+      await tester.runAsync(() => Future.wait([q.ayahs(1), q.ayahs(112)]));
+      final at = ValueNotifier<ReadingPosition?>(const ReadingPosition(112, 1));
+      await show(tester, q, at);
+      final name = q.surah(112).name(QuranLang.tr);
+      expect(find.text('$name · 1'), findsOneWidget);
+      bundle.gate = Completer<void>();
+      at.value = const ReadingPosition(113, 1);
+      await tester.pump();
+      at.value = const ReadingPosition(112, 1);
+      await tester.pump();
+      bundle.gate!.complete();
+      await settle(tester);
+      await settle(tester);
+      expect(find.text('$name · 1'), findsOneWidget);
+    });
   });
 }
 
@@ -668,5 +873,16 @@ class _Counting extends QuranPlayer {
   Duration? tick() {
     ticks++;
     return wait;
+  }
+}
+
+/// The files of surah 113 wait for [gate].
+class _Slow extends CachingAssetBundle {
+  Completer<void>? gate;
+
+  @override
+  Future<ByteData> load(String key) async {
+    if (key.endsWith('s113.json')) await gate?.future;
+    return rootBundle.load(key);
   }
 }

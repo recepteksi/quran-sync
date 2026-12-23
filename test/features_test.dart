@@ -1,4 +1,5 @@
 // Divisions, search, quran.com translations and readers (network faked).
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
@@ -206,6 +207,67 @@ void main() {
       );
       final info = (await t.list()).single;
       expect((info.name, info.author, info.language), ('Plain', '', ''));
+    });
+
+    // Chosen while a surah was being read from the files: the surah was kept
+    // with the translation chosen before (2026-12-23).
+    test('changed while a surah loads: the new one is shown', () async {
+      final slow = Completer<void>();
+      QuranTranslations saying(String word, [Future<void>? wait]) =>
+          QuranTranslations(
+            client: MockClient((_) async {
+              await wait;
+              return _json({
+                'translations': [
+                  for (var a = 1; a <= 4; a++) {'text': '$word $a'},
+                ],
+              });
+            }),
+          );
+      final q = await QuranText.load();
+      q.translation = (id: 1, source: saying('old', slow.future));
+      final loading = q.ayahs(112);
+      await pumpEventQueue();
+      q.translation = (id: 2, source: saying('new'));
+      slow.complete();
+      expect((await loading)[3].translation, 'new 4');
+      expect((await q.ayah(112, 1)).translation, 'new 1');
+    });
+
+    test('the same id from another source is another translation', () async {
+      QuranTranslations one(String word) => QuranTranslations(
+        client: MockClient(
+          (_) async => _json({
+            'translations': [
+              for (var a = 1; a <= 4; a++) {'text': word},
+            ],
+          }),
+        ),
+      );
+      final q = await QuranText.load();
+      final first = one('a');
+      q.translation = (id: 1, source: first);
+      expect((await q.ayah(112, 1)).translation, 'a');
+      final kept = await q.ayahs(112);
+      q.translation = (id: 1, source: first);
+      expect(await q.ayahs(112), same(kept), reason: 'nothing changed');
+      q.translation = (id: 1, source: one('b'));
+      expect((await q.ayah(112, 1)).translation, 'b');
+      q.translation = null;
+      expect((await q.ayah(112, 1)).translation, isNull);
+    });
+
+    test('four surahs are kept, the longest unread one goes', () async {
+      final q = await QuranText.load();
+      final first = await q.ayahs(110);
+      for (final s in [111, 112, 113]) {
+        await q.ayahs(s);
+      }
+      expect(await q.ayahs(110), same(first));
+      final second = await q.ayahs(111);
+      await q.ayahs(114); // 112 is now the longest unread
+      expect(await q.ayahs(110), same(first));
+      expect(await q.ayahs(111), same(second));
     });
 
     test('the text knows its translation and its ayah counts', () async {
@@ -440,6 +502,64 @@ void main() {
         );
       },
     );
+
+    group('times that do not agree', () {
+      Map<String, Object?> ayah(int n, num from, num to, List<Object?> words) =>
+          {
+            'verse_key': '112:$n',
+            'timestamp_from': from,
+            'timestamp_to': to,
+            'segments': words,
+          };
+
+      test('an ayah spans its own words, whatever was listed', () {
+        final t = QuranComReciter.cleanTimings([
+          ayah(1, 500, 600, [
+            [1, 200, 700],
+            [2, 700, 1000],
+          ]),
+          ayah(2, 1000, 900, []),
+          ayah(3, 2000, 3000, [
+            [1, 2000, 2500],
+          ]),
+        ]);
+        expect((t[1]!.start, t[1]!.end), (200, 1000));
+        expect((t[2]!.start, t[2]!.end), (1000, 1001), reason: 'never empty');
+        expect((t[3]!.start, t[3]!.end), (2000, 3000));
+      });
+
+      test('a word half a second into the neighbour is not ours', () {
+        final t = QuranComReciter.cleanTimings([
+          ayah(1, 0, 1000, [
+            [1, 0, 1000],
+          ]),
+          ayah(2, 1000, 2000, [
+            [1, 700, 900], // just inside the 300 ms allowed
+            [2, 699, 800], // just outside
+            [3, 1000, 2300],
+            [4, 1100, 2301],
+          ]),
+          ayah(3, 2000, 3000, [
+            [1, 2000, 3000],
+          ]),
+        ]);
+        expect(t[2]!.words, [1, 700, 900, 3, 1000, 2300]);
+        expect(t[2]!.end, 2000);
+      });
+
+      test('what is no word is left out', () {
+        final t = QuranComReciter.cleanTimings([
+          ayah(1, 0, 1000, [
+            [1, 0, 500],
+            [2, 500],
+            'odd',
+            [3, 900, 800],
+            [4, 600, 600],
+          ]),
+        ]);
+        expect(t[1]!.words, [1, 0, 500, 4, 600, 600]);
+      });
+    });
 
     test('a catalog with the readers added after its own', () {
       final c = AudioCatalog.empty.withReciters(

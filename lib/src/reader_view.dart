@@ -167,6 +167,7 @@ class _QuranReaderViewState extends State<QuranReaderView> {
     if (p == null) return setState(() {});
     final key = (p.surah, p.ayah);
     if (_ayah != null && (_ayah!.surah, _ayah!.number) == key) {
+      _loading = key; // another one still on its way comes too late
       return setState(() {});
     }
     if (_loading == key) return;

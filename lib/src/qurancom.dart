@@ -218,6 +218,10 @@ class QuranComReciter extends Reciter {
     }
   }
 
+  /// Later than any recording. Not `1 << 40`: that is 0 in a browser, and the last
+  /// ayah of every surah lost its words there.
+  static const _never = 0x10000000000;
+
   /// Makes a chapter's ayah times and word segments agree. quran.com's data has slips:
   /// an ayah listed as 0.1 s long, words timed inside the neighbouring ayah. Segments
   /// outside the gap between the neighbours are dropped; each ayah then spans its own
@@ -251,7 +255,7 @@ class QuranComReciter extends Reciter {
                     : ms(ts[ns[i - 1]]!['timestamp_to'])) -
                 300;
       final hi = i + 1 == ns.length
-          ? 1 << 40
+          ? _never
           : (next.isNotEmpty
                     ? next.first[1]
                     : ms(ts[ns[i + 1]]!['timestamp_from'])) +

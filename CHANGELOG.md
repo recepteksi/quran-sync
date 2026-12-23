@@ -1,6 +1,9 @@
 ## 0.4.1
 - An answer from quran.com that is not what was asked for (the service changed or is down) no longer
   stops the ayah or the reading: the app's own meal is shown, the text goes on without sound.
+- Browsers: the last ayah of a quran.com recitation lights its words too.
+- A translation chosen while a surah loads is the one shown; an ayah left before it was loaded no
+  longer empties the screen.
 - Browsers: after a refused start the touch really starts the sound (the sign went away, nothing was
   heard).
 - A repeat's silence ends with ▶, a new range or a new reading; the text used to stand still while
