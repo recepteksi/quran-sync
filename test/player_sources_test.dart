@@ -293,6 +293,7 @@ void main() {
     await player.play([const AyahRange(2, 1, 286)], reciterId: 'r');
     await pumpEventQueue();
     expect(audio.player.speed, 1.5, reason: 'the audio itself is sped up');
+    final late = Stopwatch()..start(); // a busy computer asks late
     audio.player.at(
       const Duration(milliseconds: 2400),
     ); // ayah 3, 600 ms before ayah 4
@@ -306,7 +307,7 @@ void main() {
     expect(player.position.value?.word, 1);
     expect(
       wait.inMilliseconds,
-      inInclusiveRange(380, 410),
+      inInclusiveRange(390 - late.elapsedMilliseconds, 410),
       reason: '600 audio ms = 400 real ms',
     );
     player.setSpeed(1);
@@ -388,12 +389,13 @@ void main() {
         final player = await reading(const AyahRange(2, 1, 10));
         player.setRepeat(const QuranRepeat(QuranRepeatMode.ayah, gapMs: 300));
         final playsBefore = audio.player.plays;
+        final late = Stopwatch()..start(); // a busy computer asks late
         await reach(player, 1000);
         expect(player.position.value?.ayah, 1);
         final wait = player.tick()!;
         expect(
           wait.inMilliseconds,
-          inInclusiveRange(200, 300),
+          inInclusiveRange(290 - late.elapsedMilliseconds, 300),
           reason: 'waiting out the pause',
         );
         await Future<void>.delayed(const Duration(milliseconds: 320));
@@ -422,6 +424,659 @@ void main() {
       await reach(all, 2300);
       expect(all.isActive, isFalse, reason: 'played twice');
     });
+  });
+
+  group('the keys', () {
+    test(
+      'next and previous ayah cross from one range into the other',
+      () async {
+        final player = QuranPlayer(_catalog());
+        await player.play([
+          const AyahRange(2, 1, 2),
+          const AyahRange(3, 1, 2),
+        ], reciterId: 'r');
+        expect(player.currentRange, const AyahRange(2, 1, 2));
+        player
+          ..nextAyah()
+          ..nextAyah();
+        await pumpEventQueue();
+        expect(player.position.value?.surah, 3);
+        player.previousAyah();
+        await pumpEventQueue();
+        expect(player.position.value?.surah, 2);
+        player.previousAyah();
+        expect(player.position.value?.ayah, 1, reason: 'nothing before it');
+        await player.jumpTo(9);
+        expect(player.rangeIndex.value, 1, reason: 'the last one there is');
+        await player.stop();
+        expect(player.currentRange, isNull);
+      },
+    );
+
+    test('the volume stays between 0 and 1 and reaches the sound', () async {
+      final player = QuranPlayer(_catalog());
+      await player.play([const AyahRange(2, 1, 5)], reciterId: 'r');
+      player.setVolume(.25);
+      await pumpEventQueue();
+      expect(audio.player.volume, .25);
+      player.setVolume(7);
+      expect(player.volume.value, 1);
+      await player.stop();
+    });
+
+    test('dispose lets go of the sound', () async {
+      final calls = StreamController<AudioInterruptionEvent>();
+      final noisy = StreamController<void>();
+      final player = QuranPlayer(
+        _catalog(),
+        interruptions: calls.stream,
+        becomingNoisy: noisy.stream,
+      );
+      await player.play([const AyahRange(2, 1, 5)], reciterId: 'r');
+      final fake = audio.player;
+      await player.dispose();
+      await pumpEventQueue();
+      expect(audio.disposed, contains(fake.id));
+      expect((calls.hasListener, noisy.hasListener), (false, false));
+    });
+  });
+
+  group('when the sound fails', () {
+    test('the text goes on, and the next range is tried anew', () async {
+      final player = QuranPlayer(_catalog());
+      audio.broken = true;
+      await player.play([
+        const AyahRange(2, 1, 5),
+        const AyahRange(3, 1, 5),
+      ], reciterId: 'r');
+      expect(player.hasAudio.value, isFalse);
+      expect(player.source.value, QuranAudioSource.none);
+      expect(player.position.value?.surah, 2);
+      audio.broken = false;
+      await player.jumpTo(1);
+      expect(player.hasAudio.value, isTrue);
+      expect(audio.players, hasLength(2), reason: 'not the player that failed');
+      await player.stop();
+    });
+
+    test(
+      'an old player that does not close does not stop the reading',
+      () async {
+        final player = QuranPlayer(_catalog(), freshPlayerPerRange: true);
+        audio.clings = true;
+        await player.play([
+          const AyahRange(2, 1, 5),
+          const AyahRange(3, 1, 5),
+        ], reciterId: 'r');
+        await player.jumpTo(1);
+        await pumpEventQueue();
+        expect(audio.loads.last.uri, endsWith('/3.mp3'));
+        audio.clings = false;
+        await player.stop();
+      },
+    );
+
+    test('no player from the system: the text goes on', () async {
+      final player = QuranPlayer(_catalog());
+      audio.none = true;
+      await player.play([const AyahRange(2, 1, 5)], reciterId: 'r');
+      await pumpEventQueue();
+      expect(player.hasAudio.value, isFalse);
+      expect(player.position.value?.surah, 2);
+      await player.stop();
+    });
+
+    test('stopped meanwhile: it stays stopped', () async {
+      final player = QuranPlayer(_catalog());
+      audio
+        ..broken = true
+        ..onLoad = () => unawaited(player.stop());
+      await player.play([const AyahRange(2, 1, 5)], reciterId: 'r');
+      expect(player.isActive, isFalse);
+    });
+
+    test(
+      'a browser that wants a touch first is told apart, and resumes',
+      () async {
+        final player = QuranPlayer(_catalog());
+        audio.refuses = true;
+        await player.play([const AyahRange(2, 1, 5)], reciterId: 'r');
+        await pumpEventQueue();
+        expect(player.needsGesture.value, isTrue);
+        audio.refuses = false;
+        final plays = audio.player.plays;
+        player.resume();
+        await pumpEventQueue();
+        expect(player.needsGesture.value, isFalse);
+        expect(audio.player.plays, plays + 1, reason: 'the touch is heard');
+        await player.stop();
+      },
+    );
+  });
+
+  group('repeats at the edges', () {
+    test('a recording that ends during a repeat starts over, also when the '
+        'system had stopped it', () async {
+      final player = QuranPlayer(_catalog());
+      await player.play([const AyahRange(1, 1, 7)], reciterId: 'r');
+      await pumpEventQueue();
+      player.setRepeat(
+        const QuranRepeat(QuranRepeatMode.range, surah: 1, from: 1, to: 7),
+      );
+      audio.player.stoppedBySystem();
+      await pumpEventQueue();
+      final plays = audio.player.plays;
+      await audio.player.finish();
+      expect(player.position.value, const ReadingPosition(1, 1));
+      expect(audio.player.plays, greaterThan(plays));
+      await player.stop();
+    });
+
+    test('a range played its times: the reading goes on after it', () async {
+      final player = QuranPlayer(_catalog());
+      await player.play([const AyahRange(2, 1, 10)], reciterId: 'r');
+      await pumpEventQueue();
+      player.setRepeat(
+        const QuranRepeat(
+          QuranRepeatMode.range,
+          surah: 2,
+          from: 1,
+          to: 2,
+          times: 1,
+        ),
+      );
+      audio.player.at(const Duration(milliseconds: 2100));
+      await pumpEventQueue();
+      player.tick();
+      expect(player.position.value?.ayah, 3);
+      await player.stop();
+    });
+
+    test(
+      'changed during the silence between two repeats: reads on at once',
+      () async {
+        final player = QuranPlayer(_catalog());
+        await player.play([const AyahRange(2, 1, 10)], reciterId: 'r');
+        await pumpEventQueue();
+        player.setRepeat(const QuranRepeat(QuranRepeatMode.ayah, gapMs: 60000));
+        audio.player.at(const Duration(milliseconds: 1000));
+        await pumpEventQueue();
+        player.tick();
+        await pumpEventQueue();
+        final plays = audio.player.plays;
+        player.setRepeat(null);
+        await pumpEventQueue();
+        expect(audio.player.plays, greaterThan(plays));
+        await player.stop();
+      },
+    );
+
+    test('without a repeater "loop" decides at the end', () async {
+      for (final loop in [true, false]) {
+        final player = QuranPlayer(_catalog());
+        await player.play(
+          [const AyahRange(1, 1, 7)],
+          reciterId: 'r',
+          loop: loop,
+        );
+        await audio.player.finish();
+        expect(player.isActive, loop);
+        await player.stop();
+      }
+    });
+  });
+
+  // Found by reading the player against deliberate faults (2026-12-23).
+  group('at the wrong moment', () {
+    const long = QuranRepeat(QuranRepeatMode.ayah, gapMs: 60000);
+
+    /// Reading Bakara, in the silence between two repeats.
+    Future<QuranPlayer> inTheGap() async {
+      final player = QuranPlayer(_catalog());
+      await player.play([
+        const AyahRange(2, 1, 10),
+        const AyahRange(3, 1, 10),
+      ], reciterId: 'r');
+      await pumpEventQueue();
+      player.setRepeat(long);
+      audio.player.at(const Duration(milliseconds: 1000));
+      await pumpEventQueue();
+      player.tick();
+      await pumpEventQueue();
+      expect(player.tick()!.inMilliseconds, 1000, reason: 'waiting');
+      return player;
+    }
+
+    test('an empty queue reads nothing, and ends what was read', () async {
+      final player = QuranPlayer(_catalog());
+      await player.jumpTo(0);
+      await player.play([const AyahRange(2, 1, 5)], reciterId: 'r');
+      await player.play([], reciterId: 'r');
+      expect(player.isActive, isFalse);
+      await player.jumpTo(1);
+      expect(player.isActive, isFalse);
+    });
+
+    test('the next range does not wait out the silence of the last', () async {
+      final player = await inTheGap();
+      await player.jumpTo(1);
+      await pumpEventQueue();
+      audio.player.at(const Duration(milliseconds: 500));
+      await pumpEventQueue();
+      player.tick();
+      expect(player.position.value?.word, 1, reason: 'the text follows');
+      await player.stop();
+    });
+
+    test('▶ in the silence reads on, and the text follows', () async {
+      final player = await inTheGap();
+      player
+        ..togglePause()
+        ..togglePause();
+      await pumpEventQueue();
+      audio.player.at(const Duration(milliseconds: 500));
+      await pumpEventQueue();
+      player.tick();
+      expect(player.position.value?.word, 1);
+      await player.stop();
+    });
+
+    test('a refused sound does not start after the reading was stopped or '
+        'moved on without sound', () async {
+      final player = QuranPlayer(_catalog());
+      audio.refuses = true;
+      await player.play([
+        const AyahRange(2, 1, 5),
+        const AyahRange(5, 1, 5),
+      ], reciterId: 'r');
+      await pumpEventQueue();
+      expect(player.needsGesture.value, isTrue);
+      audio.refuses = false;
+      await player.jumpTo(1); // nobody has recorded it
+      player.resume();
+      await pumpEventQueue();
+      expect(audio.player.plays, 0, reason: "the old range's sound");
+
+      audio.refuses = true;
+      await player.jumpTo(0);
+      await pumpEventQueue();
+      audio.refuses = false;
+      await player.stop();
+      player.resume();
+      await pumpEventQueue();
+      expect(audio.player.plays, 0, reason: 'stopped');
+    });
+
+    test(
+      'a refused sound, the app away and back: later ranges sound too',
+      () async {
+        int sounds() => audio.players.fold(0, (n, p) => n + p.plays);
+        final player = QuranPlayer(_catalog());
+        audio.refuses = true;
+        await player.play([
+          const AyahRange(2, 1, 5),
+          const AyahRange(3, 1, 5),
+        ], reciterId: 'r');
+        await pumpEventQueue();
+        audio.refuses = false;
+        player
+          ..pause()
+          ..resume();
+        await pumpEventQueue();
+        final plays = sounds();
+        expect(plays, 1);
+        await player.stop();
+        await player.jumpTo(1);
+        await pumpEventQueue();
+        expect(sounds(), greaterThan(plays));
+        await player.stop();
+      },
+    );
+
+    test('"loading" is about the file now wanted, not an older one', () async {
+      final files = <int, Completer<String?>>{};
+      final player = QuranPlayer(_catalog())
+        ..resolveOnline = (c) => (files[c.surah] = Completer()).future;
+      unawaited(player.play([const AyahRange(2, 1, 5)], reciterId: 'r'));
+      await pumpEventQueue();
+      expect(player.loading.value, isTrue);
+      unawaited(player.play([const AyahRange(3, 1, 5)], reciterId: 'r'));
+      await pumpEventQueue();
+      files[2]!.complete('blob:2');
+      await pumpEventQueue();
+      expect(player.loading.value, isTrue, reason: 'surah 3 is still coming');
+      await player.stop();
+      expect(player.loading.value, isFalse);
+      files[3]!.complete('blob:3');
+      await pumpEventQueue();
+      expect(audio.loads, isEmpty);
+    });
+
+    test('closed while a file is fetched: no error', () async {
+      final file = Completer<String?>();
+      final player = QuranPlayer(_catalog())
+        ..resolveOnline = (_) => file.future;
+      final playing = player.play([const AyahRange(2, 1, 5)], reciterId: 'r');
+      await pumpEventQueue();
+      await player.dispose();
+      file.complete('blob:2');
+      await expectLater(playing, completes);
+    });
+
+    test('closed while asking for a network: no error', () async {
+      final net = Completer<bool>();
+      final player = QuranPlayer(_catalog())
+        ..canStream = (() => net.future)
+        ..resolveOnline = (_) async => 'blob:2';
+      final playing = player.play([const AyahRange(2, 1, 5)], reciterId: 'r');
+      await pumpEventQueue();
+      await player.dispose();
+      net.complete(true);
+      await expectLater(playing, completes);
+    });
+  });
+
+  // A file may hold a part of a surah: its first second is then the tenth of
+  // the surah, and every jump and every lit word has to count that in.
+  group('a file that begins inside the surah', () {
+    for (final inside in [true, false]) {
+      test(inside ? 'in the app' : 'online', () async {
+        final player = QuranPlayer(_part(inside: inside));
+        await player.play([
+          const AyahRange(2, 13, 15),
+          const AyahRange(2, 11, 12),
+        ], reciterId: 'r');
+        await pumpEventQueue();
+        final load = audio.loads.single;
+        expect(load.start, const Duration(seconds: 2));
+        expect(load.end, inside ? const Duration(milliseconds: 5250) : null);
+        final zero = inside ? 0 : 2000; // where the player begins to count
+        Future<Duration> heard(int ms) async {
+          audio.player.at(Duration(milliseconds: zero + ms));
+          await pumpEventQueue();
+          return player.tick()!;
+        }
+
+        await heard(100);
+        expect(player.position.value, const ReadingPosition(2, 13, word: 1));
+        expect((await heard(1900)).inMilliseconds, inInclusiveRange(40, 100));
+        expect(player.position.value?.ayah, 14);
+        player.nextAyah();
+        await pumpEventQueue();
+        expect(audio.player.position, Duration(milliseconds: zero + 2000));
+        player.replayAyah();
+        await pumpEventQueue();
+        expect(audio.player.position, Duration(milliseconds: zero + 2000));
+        await heard(3100);
+        expect(player.rangeIndex.value, 0, reason: 'the last word fades out');
+        if (inside) {
+          await audio.player.finish();
+        } else {
+          await heard(3260);
+          await pumpEventQueue();
+        }
+        expect(player.rangeIndex.value, 1);
+        expect(audio.loads.last.start, Duration.zero);
+        await player.stop();
+      });
+    }
+  });
+
+  test('the basmala before the first ayah, and only there', () async {
+    final player = QuranPlayer(_part(inside: false, basmala: true));
+    await player.play([const AyahRange(2, 1, 5)], reciterId: 'r');
+    await pumpEventQueue();
+    expect(player.position.value, const ReadingPosition(2, 1, basmala: true));
+    Future<void> heard(int ms) async {
+      audio.player.at(Duration(milliseconds: ms));
+      await pumpEventQueue();
+      player.tick();
+    }
+
+    await heard(300);
+    expect(player.position.value, const ReadingPosition(2, 1, basmala: true));
+    await heard(900);
+    expect(player.position.value, const ReadingPosition(2, 1, word: 1));
+    player.nextAyah();
+    expect(player.position.value, const ReadingPosition(2, 2));
+    player.previousAyah();
+    expect(player.position.value, const ReadingPosition(2, 1, basmala: true));
+    await pumpEventQueue();
+    expect(audio.player.position, Duration.zero);
+    player.replayAyah();
+    expect(player.position.value?.basmala, isTrue);
+    await player.play([const AyahRange(2, 2, 5)], reciterId: 'r');
+    expect(player.position.value, const ReadingPosition(2, 2));
+    await player.stop();
+  });
+
+  group('without sound', () {
+    Future<QuranPlayer> silent() async {
+      final player = QuranPlayer(_catalog());
+      await player.play([const AyahRange(5, 1, 3)], reciterId: 'r');
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      return player;
+    }
+
+    // A word lights 700 ms after its ayah began; tick() says how long until it.
+    test('a jump begins the ayah at its beginning', () async {
+      final late = Stopwatch()..start(); // a busy computer asks late
+      final player = await silent();
+      var wait = player.tick()!.inMilliseconds;
+      expect(wait, inInclusiveRange(690 - late.elapsedMilliseconds, 400));
+      late.reset();
+      player.nextAyah();
+      wait = player.tick()!.inMilliseconds;
+      expect(wait, inInclusiveRange(690 - late.elapsedMilliseconds, 700));
+      expect(player.position.value, const ReadingPosition(5, 2));
+      await player.stop();
+    });
+
+    test('another speed changes the pace, not the place', () async {
+      final player = await silent();
+      player.setSpeed(2);
+      expect(player.tick()!.inMilliseconds, inInclusiveRange(100, 200));
+      await player.stop();
+    });
+  });
+
+  test('without sound the words light at the reading pace', () async {
+    final player = QuranPlayer(_catalog())
+      ..silentWordCounts = ((r) async => [2, 2])
+      ..setSpeed(2);
+    // 700 ms of rest, 800 ms a word, 800 ms of rest; twice as fast.
+    (int, int) due(Stopwatch real) => switch (real.elapsedMilliseconds * 2) {
+      < 700 => (1, 0),
+      < 1500 => (1, 1),
+      < 2300 => (1, 2),
+      < 3100 => (1, 0),
+      < 3800 => (2, 0),
+      _ => (2, 1),
+    };
+    // The player's own clock started between these two.
+    final before = Stopwatch()..start();
+    await player.play([const AyahRange(5, 1, 2)], reciterId: 'r');
+    final after = Stopwatch()..start();
+    var checked = 0;
+    while (before.elapsedMilliseconds < 2100) {
+      final least = due(after);
+      final wait = player.tick()!.inMilliseconds;
+      final at = player.position.value!;
+      // On a busy computer the two may differ: then nothing can be said.
+      if (due(before) == least) {
+        expect((at.ayah, at.word), least);
+        checked++;
+      }
+      expect(wait, inInclusiveRange(1, 400));
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(checked, greaterThan(0));
+    await player.stop();
+  });
+
+  test('an ayah begins with its first millisecond', () async {
+    final player = QuranPlayer(_part(inside: false, basmala: true));
+    await player.play([const AyahRange(2, 1, 5)], reciterId: 'r');
+    await pumpEventQueue();
+    player.tick();
+    player.pause(); // playing, the position runs on with the clock
+    await pumpEventQueue();
+    for (final (ms, at) in const [
+      (799, ReadingPosition(2, 1, basmala: true)),
+      (800, ReadingPosition(2, 1, word: 1)),
+      (999, ReadingPosition(2, 1, word: 1)),
+      (1000, ReadingPosition(2, 2, word: 1)),
+      (4999, ReadingPosition(2, 5, word: 1)),
+      (5249, ReadingPosition(2, 5)),
+    ]) {
+      audio.player.at(Duration(milliseconds: ms));
+      await pumpEventQueue();
+      expect(player.tick()!.inMilliseconds, inInclusiveRange(40, 1000));
+      expect(player.position.value, at, reason: '$ms ms');
+    }
+    await player.stop();
+  });
+
+  group('counts of a repeat', () {
+    const twice = QuranRepeat(
+      QuranRepeatMode.range,
+      surah: 2,
+      from: 1,
+      to: 2,
+      times: 2,
+    );
+    late QuranPlayer player;
+
+    setUp(() async {
+      player = QuranPlayer(_catalog());
+      await player.play([
+        const AyahRange(2, 1, 10),
+        const AyahRange(3, 1, 10),
+      ], reciterId: 'r');
+      await pumpEventQueue();
+    });
+    tearDown(() => player.stop());
+
+    Future<int> reach(int ms) async {
+      audio.player.at(Duration(milliseconds: ms));
+      await pumpEventQueue();
+      player.tick();
+      await pumpEventQueue();
+      return player.position.value!.ayah;
+    }
+
+    test('a listener who goes back hears the range twice again', () async {
+      player.setRepeat(twice);
+      expect(await reach(2000), 1);
+      expect(await reach(500), 1);
+      expect(await reach(2000), 3, reason: 'played twice');
+      player
+        ..previousAyah()
+        ..previousAyah();
+      await pumpEventQueue();
+      expect(await reach(2000), 1, reason: 'counted anew');
+    });
+
+    test('a range of another surah is not repeated here', () async {
+      await player.jumpTo(1);
+      player.setRepeat(twice);
+      expect(await reach(2000), 3);
+    });
+
+    test('a range of a single ayah', () async {
+      player.setRepeat(
+        const QuranRepeat(QuranRepeatMode.range, surah: 2, from: 2, to: 2),
+      );
+      expect(await reach(2000), 2);
+    });
+
+    test('the last ayah of a range repeats too', () async {
+      for (var i = 0; i < 9; i++) {
+        player.nextAyah();
+      }
+      player.setRepeat(const QuranRepeat(QuranRepeatMode.ayah));
+      expect(await reach(10000), 10);
+      expect(audio.player.position, const Duration(seconds: 9));
+      expect(player.rangeIndex.value, 0);
+    });
+  });
+
+  test('a new player says nothing that is not so', () {
+    final p = QuranPlayer(_catalog());
+    expect(
+      [p.hasAudio, p.needsGesture, p.userPaused, p.loading].map((v) => v.value),
+      everyElement(isFalse),
+    );
+    expect((p.isActive, p.tick(), p.currentRange), (false, null, null));
+    p
+      ..togglePause()
+      ..pause()
+      ..resume()
+      ..replayAyah()
+      ..nextAyah()
+      ..previousAyah();
+    expect((p.isActive, p.userPaused.value), (false, false));
+  });
+
+  test('read again from the start unless told otherwise', () async {
+    final player = QuranPlayer(_catalog());
+    await player.play([const AyahRange(1, 1, 7)], reciterId: 'r');
+    await audio.player.finish();
+    expect(player.isActive, isTrue);
+    await player.stop();
+  });
+
+  test(
+    'back at the very first ayah reads it again, without a new load',
+    () async {
+      final player = QuranPlayer(_catalog());
+      await player.play([const AyahRange(2, 1, 5)], reciterId: 'r');
+      await pumpEventQueue();
+      player.previousAyah();
+      await pumpEventQueue();
+      expect(audio.loads, hasLength(1));
+      await player.stop();
+    },
+  );
+
+  test('a range repeat leaves a reading inside it where it is', () async {
+    final player = QuranPlayer(_catalog());
+    await player.play([const AyahRange(2, 1, 10)], reciterId: 'r');
+    await pumpEventQueue();
+    player
+      ..nextAyah()
+      ..nextAyah()
+      ..setRepeat(
+        const QuranRepeat(QuranRepeatMode.range, surah: 2, from: 1, to: 3),
+      );
+    expect(player.position.value?.ayah, 3);
+    player.setRepeat(
+      const QuranRepeat(QuranRepeatMode.range, surah: 3, from: 5, to: 6),
+    );
+    expect(player.position.value?.ayah, 3, reason: 'about another surah');
+    await player.stop();
+  });
+
+  test('the app away: silent until it is back, also over ranges', () async {
+    final player = QuranPlayer(_catalog());
+    int sounds() => audio.players.fold(0, (n, p) => n + p.plays);
+    await player.play([
+      const AyahRange(2, 1, 5),
+      const AyahRange(3, 1, 5),
+    ], reciterId: 'r');
+    await pumpEventQueue();
+    final before = sounds();
+    player.pause();
+    await pumpEventQueue();
+    expect(audio.player.pauses, 1);
+    player.pause();
+    await player.jumpTo(1);
+    await pumpEventQueue();
+    expect(sounds(), before);
+    player.resume();
+    await pumpEventQueue();
+    expect(sounds(), before + 1);
+    await player.stop();
   });
 
   // Regression (2026-12-09, iOS): choosing a new reading while one played froze it:
@@ -454,6 +1109,10 @@ void main() {
       expect(audio.loads.last.uri, contains('r/001_001_007.opus'));
       expect(audio.loads.last.clipped, isTrue);
       await audio.player.finish();
+      // just_audio writes the asset to a real file before it loads it.
+      for (var i = 0; i < 1000 && audio.loads.length < 2; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
       expect(audio.loads.last.uri, contains('r/112_001_004.opus'));
       await player.stop();
     },
@@ -555,6 +1214,44 @@ AudioCatalog _catalog({bool download = false}) {
   );
 }
 
+/// Bakara's ayahs 11–20 in a file of their own, inside the app or online; with
+/// [basmala] its first ten, the first ayah 800 ms after the start.
+AudioCatalog _part({required bool inside, bool basmala = false}) {
+  final from = basmala ? 1 : 11;
+  return AudioCatalog.parse(
+    'assets/quran_audio',
+    jsonEncode({
+      'reciters': [
+        {
+          'id': 'r',
+          'tr': 'Okuyan',
+          'en': 'Reciter',
+          'clips': [
+            {
+              's': 2,
+              'from': from,
+              'to': from + 9,
+              'offset': (from - 1) * 1000,
+              'basmalaEnd': basmala ? 800 : null,
+              'ayahs': [
+                for (var a = from; a < from + 10; a++)
+                  [
+                    a,
+                    a == 1 ? 800 : (a - 1) * 1000,
+                    a * 1000,
+                    <int>[1, a == 1 ? 800 : (a - 1) * 1000, a * 1000],
+                  ],
+              ],
+              'file': inside ? 'r/002_011_020.opus' : null,
+              'url': 'https://audio.test/r/2-part.mp3',
+            },
+          ],
+        },
+      ],
+    }),
+  );
+}
+
 // Interruptions (owner, 2026-12-12): a call must stop the recitation and it
 // must go on when the call ends, like a music app; another app taking the
 // sound for good or unplugged headphones leave it paused until ▶.
@@ -605,6 +1302,58 @@ void interruptionTests(_FakeAudio Function() audio) {
     },
   );
 
+  test('paused by hand, a call changes nothing, nor do headphones', () async {
+    final calls = StreamController<AudioInterruptionEvent>();
+    final noisy = StreamController<void>();
+    final player = QuranPlayer(
+      _catalog(),
+      interruptions: calls.stream,
+      becomingNoisy: noisy.stream,
+    );
+    noisy.add(null);
+    calls.add(begin(AudioInterruptionType.pause));
+    await pumpEventQueue();
+    expect(player.userPaused.value, isFalse, reason: 'nothing was read');
+    await player.play([const AyahRange(2, 1, 286)], reciterId: 'r');
+    await pumpEventQueue();
+    player.togglePause();
+    await pumpEventQueue();
+    final plays = audio().player.plays;
+    calls
+      ..add(begin(AudioInterruptionType.pause))
+      ..add(end(AudioInterruptionType.pause));
+    await pumpEventQueue();
+    expect(audio().player.plays, plays, reason: 'it was silent before');
+    expect(player.userPaused.value, isTrue);
+    player.togglePause();
+    await pumpEventQueue();
+    expect(audio().player.plays, plays + 1);
+    await player.stop();
+    await calls.close();
+    await noisy.close();
+  });
+
+  test(
+    '▶ after another app took the sound plays, and a call still pauses',
+    () async {
+      final calls = StreamController<AudioInterruptionEvent>();
+      final player = QuranPlayer(_catalog(), interruptions: calls.stream);
+      await player.play([const AyahRange(2, 1, 286)], reciterId: 'r');
+      await pumpEventQueue();
+      calls.add(begin(AudioInterruptionType.unknown));
+      await pumpEventQueue();
+      final (plays, pauses) = (audio().player.plays, audio().player.pauses);
+      player.togglePause();
+      await pumpEventQueue();
+      expect(audio().player.plays, plays + 1);
+      calls.add(begin(AudioInterruptionType.pause));
+      await pumpEventQueue();
+      expect(audio().player.pauses, pauses + 1);
+      await player.stop();
+      await calls.close();
+    },
+  );
+
   test('another app takes the sound for good: paused until ▶', () async {
     final calls = StreamController<AudioInterruptionEvent>();
     final player = QuranPlayer(_catalog(), interruptions: calls.stream);
@@ -640,6 +1389,23 @@ void interruptionTests(_FakeAudio Function() audio) {
   });
 
   test(
+    'a call that ends with the sound given to another app: paused',
+    () async {
+      final calls = StreamController<AudioInterruptionEvent>();
+      final player = QuranPlayer(_catalog(), interruptions: calls.stream);
+      await player.play([const AyahRange(2, 1, 286)], reciterId: 'r');
+      calls.add(begin(AudioInterruptionType.pause));
+      await pumpEventQueue();
+      expect(player.userPaused.value, isFalse);
+      calls.add(end(AudioInterruptionType.unknown));
+      await pumpEventQueue();
+      expect(player.userPaused.value, isTrue, reason: '▶ brings it back');
+      await player.stop();
+      await calls.close();
+    },
+  );
+
+  test(
     '▶ during a call plays at once; a later call end changes nothing',
     () async {
       final calls = StreamController<AudioInterruptionEvent>();
@@ -662,9 +1428,10 @@ void interruptionTests(_FakeAudio Function() audio) {
 }
 
 class _Load {
-  _Load(this.uri, this.start, this.clipped);
+  _Load(this.uri, this.start, this.end, this.clipped);
   final String uri;
   final Duration start;
+  final Duration? end;
   final bool clipped;
 }
 
@@ -674,8 +1441,22 @@ class _FakeAudio extends JustAudioPlatform {
   final disposed = <String>{};
   _FakePlayer get player => players.last;
 
+  /// Loading fails, as without internet or with a damaged file.
+  bool broken = false;
+
+  /// play() is refused, as by a browser before the first touch.
+  bool refuses = false;
+  void Function()? onLoad;
+
+  /// The system gives no player at all.
+  bool none = false;
+
+  /// The system does not let go of a player.
+  bool clings = false;
+
   @override
   Future<AudioPlayerPlatform> init(InitRequest request) async {
+    if (none) throw PlatformException(code: '2', message: 'no player');
     final p = _FakePlayer(request.id, this);
     players.add(p);
     return p;
@@ -685,6 +1466,7 @@ class _FakeAudio extends JustAudioPlatform {
   Future<DisposePlayerResponse> disposePlayer(
     DisposePlayerRequest request,
   ) async {
+    if (clings) throw PlatformException(code: '1', message: 'busy');
     disposed.add(request.id);
     return DisposePlayerResponse();
   }
@@ -732,6 +1514,9 @@ class _FakePlayer extends AudioPlayerPlatform {
     _emit();
   }
 
+  /// The system stopped the sound without asking us.
+  void stoppedBySystem() => _data.add(PlayerDataMessage(playing: false));
+
   /// The loaded recording plays to its end.
   Future<void> finish() async {
     _pos = const Duration(hours: 3);
@@ -749,6 +1534,8 @@ class _FakePlayer extends AudioPlayerPlatform {
 
   @override
   Future<LoadResponse> load(LoadRequest request) async {
+    audio.onLoad?.call();
+    if (audio.broken) throw PlatformException(code: '0', message: 'broken');
     var m = request.audioSourceMessage;
     if (m is ConcatenatingAudioSourceMessage) {
       m = m.children.single; // just_audio's one-item playlist
@@ -762,6 +1549,7 @@ class _FakePlayer extends AudioPlayerPlatform {
         clipped
             ? (m.start ?? Duration.zero)
             : (request.initialPosition ?? Duration.zero),
+        clipped ? m.end : null,
         clipped,
       ),
     );
@@ -775,6 +1563,7 @@ class _FakePlayer extends AudioPlayerPlatform {
 
   @override
   Future<PlayResponse> play(PlayRequest request) async {
+    if (audio.refuses) throw PlatformException(code: 'NotAllowedError');
     plays++;
     return PlayResponse();
   }
@@ -795,8 +1584,12 @@ class _FakePlayer extends AudioPlayerPlatform {
   }
 
   @override
-  Future<SetVolumeResponse> setVolume(SetVolumeRequest request) async =>
-      SetVolumeResponse();
+  Future<SetVolumeResponse> setVolume(SetVolumeRequest request) async {
+    volume = request.volume;
+    return SetVolumeResponse();
+  }
+
+  double volume = 1;
   double speed = 1;
 
   @override
@@ -813,6 +1606,8 @@ class _FakePlayer extends AudioPlayerPlatform {
     SetShuffleModeRequest request,
   ) async => SetShuffleModeResponse();
   @override
-  Future<DisposeResponse> dispose(DisposeRequest request) async =>
-      DisposeResponse();
+  Future<DisposeResponse> dispose(DisposeRequest request) async {
+    if (audio.clings) throw PlatformException(code: '1', message: 'busy');
+    return DisposeResponse();
+  }
 }

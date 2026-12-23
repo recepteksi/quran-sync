@@ -1,3 +1,19 @@
+## 0.4.1
+- An answer from quran.com that is not what was asked for (the service changed or is down) no longer
+  stops the ayah or the reading: the app's own meal is shown, the text goes on without sound.
+- Browsers: the last ayah of a quran.com recitation lights its words too.
+- A translation chosen while a surah loads is the one shown; an ayah left before it was loaded no
+  longer empties the screen.
+- Browsers: after a refused start the touch really starts the sound (the sign went away, nothing was
+  heard).
+- A repeat's silence ends with ▶, a new range or a new reading; the text used to stand still while
+  the sound was heard.
+- After a refused sound and a visit to another app, later ranges are heard again.
+- An empty queue ends the reading; closing the player while a file is fetched is no error, and
+  `loading` is about the file now wanted.
+- No error is hidden: what could not be fetched or closed is written to the log.
+- Every line is run by tests, checked on every push.
+
 ## 0.4.0
 - **A long meal is never cut off or tiny**: an ayah that does not fit at a readable size is read in
   pages, and its meal turns with the Arabic (cut at pause marks and punctuation). The meal is

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
@@ -34,9 +35,7 @@ class QuranComReader {
 /// Each surah's timings are fetched from quran.com the first time it plays (about
 /// 30–200 KB) and kept for the session; the audio streams from quran.com's CDN, or plays
 /// from a file the app downloaded ([Reciter.downloads], after [QuranComReciter.prepareAll]).
-class QuranCom {
-  QuranCom._();
-
+abstract final class QuranCom {
   /// The complete chapter recitations quran.com has word timings for.
   static const readers = <QuranComReader>[
     QuranComReader(7, 'Mişârî Râşid el-Afâsî', 'Mishary Rashid Alafasy'),
@@ -141,21 +140,26 @@ class QuranComReciter extends Reciter {
     }
   }
 
+  /// Offline, or an answer that is not a recitation: no clip (and a line in the
+  /// log), and the text moves at a reading pace.
   Future<void> _load(int surah) async {
-    final Map<String, Object?> j;
     try {
-      final r = await _client
-          .get(
-            Uri.parse(
-              '$api/chapter_recitations/${reader.recitationId}/$surah?segments=true',
-            ),
-          )
-          .timeout(const Duration(seconds: 20));
-      if (r.statusCode != 200) return;
-      j = jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, Object?>;
-    } catch (_) {
-      return; // offline: no clip, the text moves at a reading pace
+      await _fetch(surah);
+    } catch (e) {
+      debugPrint('quran_sync: no recitation ${reader.id} of surah $surah: $e');
     }
+  }
+
+  Future<void> _fetch(int surah) async {
+    final r = await _client
+        .get(
+          Uri.parse(
+            '$api/chapter_recitations/${reader.recitationId}/$surah?segments=true',
+          ),
+        )
+        .timeout(const Duration(seconds: 20));
+    if (r.statusCode != 200) throw http.ClientException('${r.statusCode}');
+    final j = jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, Object?>;
     final af = j['audio_file'] as Map<String, Object?>?;
     final ts = (af?['timestamps'] as List?)?.cast<Map<String, Object?>>();
     if (af == null || ts == null || ts.isEmpty) return;
@@ -207,10 +211,16 @@ class QuranComReciter extends Reciter {
       );
       final p = (jsonDecode(s) as Map)['patches'] as Map;
       return _patches = p.cast<String, Object?>();
-    } catch (_) {
-      return _patches = const {}; // no fixes bundled for this reader
+    } catch (e) {
+      // Most readers have none (a FlutterError: no such asset).
+      if (e is! FlutterError) debugPrint('quran_sync: broken fixes: $e');
+      return _patches = const {};
     }
   }
+
+  /// Later than any recording. Not `1 << 40`: that is 0 in a browser, and the last
+  /// ayah of every surah lost its words there.
+  static const _never = 0x10000000000;
 
   /// Makes a chapter's ayah times and word segments agree. quran.com's data has slips:
   /// an ayah listed as 0.1 s long, words timed inside the neighbouring ayah. Segments
@@ -245,7 +255,7 @@ class QuranComReciter extends Reciter {
                     : ms(ts[ns[i - 1]]!['timestamp_to'])) -
                 300;
       final hi = i + 1 == ns.length
-          ? 1 << 40
+          ? _never
           : (next.isNotEmpty
                     ? next.first[1]
                     : ms(ts[ns[i + 1]]!['timestamp_from'])) +

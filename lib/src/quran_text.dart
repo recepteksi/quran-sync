@@ -117,6 +117,8 @@ class QuranText {
               : extra[(a['a'] as int) - 1],
         ),
     ];
+    // Another one was chosen meanwhile: this list must not be kept, nor shown.
+    if (t != _translation) return ayahs(surah);
     // A translation that could not be fetched (offline) is tried again next time.
     if (t != null && extra == null) return list;
     while (_cache.length >= 4) {

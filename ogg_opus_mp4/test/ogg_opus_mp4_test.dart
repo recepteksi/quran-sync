@@ -64,6 +64,24 @@ void main() {
           throwsA(isA<FormatException>()));
     });
 
+    test('refuses a second stream, and a page that is missing', () {
+      const second = 27 + 1 + 19; // where the second page starts
+      final other = oggOpus([Uint8List(3)]);
+      other[second + 14] ^= 1; // its serial number
+      final gap = oggOpus([Uint8List(3)]);
+      gap[second + 5] = 1; // goes on with a packet nobody began
+      for (final (bytes, why) in [
+        (other, 'More than one Ogg stream'),
+        (gap, 'Missing Ogg page'),
+      ]) {
+        expect(
+          () => OggOpus.parse(bytes),
+          throwsA(
+              isA<FormatException>().having((e) => e.message, 'message', why)),
+        );
+      }
+    });
+
     test('refuses what is not one complete Opus stream', () {
       final good = oggOpus(packets);
       final throwsFormat = throwsA(isA<FormatException>());
@@ -75,6 +93,23 @@ void main() {
           throwsFormat);
       expect(() => OggOpus.parse(oggOpus(packets, magic: 'vorbis__')),
           throwsFormat);
+    });
+
+    test('refuses a page that does not begin as one, wherever it is', () {
+      final good = oggOpus(packets);
+      for (final bytes in [
+        Uint8List(100),
+        Uint8List.fromList([...good, ...List.filled(100, 7)]),
+        Uint8List.fromList([...good, ...ascii.encode('OggS')]),
+        Uint8List.sublistView(good, 0, 27), // its table of lengths is cut
+      ]) {
+        expect(() => OggOpus.parse(bytes), throwsA(isA<FormatException>()));
+      }
+    });
+
+    test('a recording shorter than its own lead-in plays nothing', () {
+      final opus = OggOpus.parse(oggOpus([packet(1, 20)], preSkip: 961));
+      expect(opus.playedSamples, 0);
     });
   });
 
@@ -105,6 +140,28 @@ void main() {
       final elst = _box(mp4, 'elst').buffer.asByteData();
       expect(elst.getUint32(8), 120 * 960 - 312 - 100);
       expect(elst.getUint32(12), 312);
+    });
+
+    test('the table fits a short recording and a whole number of seconds', () {
+      List<int> chunks(int n) =>
+          _table(oggOpusToMp4(oggOpus(packets.take(n).toList())), 'stsc',
+              skip: 1);
+      expect(chunks(20), [1, 20, 1]);
+      expect(chunks(100), [1, 50, 1]);
+    });
+
+    test('the sound box is as long as the sound, and closes the file', () {
+      final mp4 = oggOpusToMp4(oggOpus(packets));
+      final view = ByteData.sublistView(mp4);
+      final boxes = <String, int>{};
+      for (var at = 0; at < mp4.length;) {
+        final size = view.getUint32(at);
+        boxes[ascii.decode(mp4.sublist(at + 4, at + 8))] = size;
+        at += size;
+      }
+      expect(boxes.keys, ['ftyp', 'moov', 'mdat']);
+      expect(boxes['mdat'], packets.fold(8, (sum, p) => sum + p.length));
+      expect(_box(mp4, 'mdhd').buffer.asByteData().getUint32(16), 120 * 960);
     });
   });
 }

@@ -347,6 +347,7 @@ class QuranPlayer {
     _interrupted = false;
     userPaused.value = paused;
     _queuePlays = 1;
+    if (queue.isEmpty) return stop();
     await _startRange(start.clamp(0, queue.length - 1), ++_session);
   }
 
@@ -355,6 +356,8 @@ class QuranPlayer {
     _session++;
     _interrupted = false;
     _clip = null;
+    needsGesture.value = false;
+    loading.value = false;
     _gap
       ..stop()
       ..reset();
@@ -375,8 +378,7 @@ class QuranPlayer {
 
   /// Continues after a pause.
   void resume() {
-    if (needsGesture.value && _player != null) return _startSound(_player!);
-    if (!_paused) return;
+    if (!_paused && !needsGesture.value) return;
     _paused = false;
     _go();
   }
@@ -434,11 +436,18 @@ class QuranPlayer {
   }
 
   /// Starts queue entry [i] from its beginning (e.g. "read the passage again").
-  Future<void> jumpTo(int i) =>
-      _startRange(i.clamp(0, _queue.length - 1), ++_session);
+  Future<void> jumpTo(int i) async {
+    if (_queue.isEmpty) return;
+    await _startRange(i.clamp(0, _queue.length - 1), ++_session);
+  }
 
   void _go() {
     if (_held || !isActive) return;
+    // Going on now also ends the silence between two repeats; it used to run on
+    // and hold the text while the sound was already heard.
+    _gap
+      ..stop()
+      ..reset();
     if (_clip != null) {
       _startSound(_player!);
     } else {
@@ -493,7 +502,12 @@ class QuranPlayer {
   }
 
   Future<void> _startRange(int i, int session) async {
-    if (session != _session || _queue.isEmpty) return;
+    if (session != _session) return;
+    needsGesture.value = false;
+    loading.value = false;
+    _gap
+      ..stop()
+      ..reset();
     rangeIndex.value = i;
     final r = _queue[i];
     // The text shows at once; fetching the sound may take a while (web, first time).
@@ -504,7 +518,7 @@ class QuranPlayer {
     // sound is fetched would read this range's ayahs against them.
     _clip = null;
     _silentAyahEnds = const [];
-    final pick = await _pick(r);
+    final pick = await _pick(r, session);
     if (session != _session) return;
     final clip = pick?.clip;
     _soundBegan = false;
@@ -529,7 +543,7 @@ class QuranPlayer {
           _player = null;
           await _stateSub?.cancel();
           _stateSub = null;
-          old.dispose().catchError((_) {});
+          old.dispose().catchError(_notDisposed);
           if (session != _session) return;
         }
         final p = _player ??= _newPlayer();
@@ -580,7 +594,7 @@ class QuranPlayer {
         _player = null;
         await _stateSub?.cancel();
         _stateSub = null;
-        broken?.dispose().catchError((_) {});
+        broken?.dispose().catchError(_notDisposed);
         if (session != _session) return;
       }
     }
@@ -592,19 +606,31 @@ class QuranPlayer {
     if (!_held) _silent.start();
   }
 
+  void _notDisposed(Object e) =>
+      debugPrint('quran_sync: old player not disposed: $e');
+
   /// play() completes only when playback stops, so it is not awaited; a refusal
   /// (autoplay) is reported through [needsGesture].
   void _startSound(AudioPlayer p) {
     needsGesture.value = false;
+    final start = ++_starts;
     p.play().catchError((Object e) {
       debugPrint('quran_sync: play refused: $e');
+      // Only the last start counts: a pause or another file also ends a play().
+      if (start != _starts || p != _player || _held || !isActive) return;
       needsGesture.value = true;
+      // A refused player believes that it plays, and the next play() would do
+      // nothing: the touch it waits for brought no sound.
+      unawaited(p.pause());
     });
   }
+
+  int _starts = 0;
 
   /// Bundled (not on the web, whose build carries no audio) → downloaded → online.
   Future<({Clip clip, QuranAudioSource kind, String path})?> _pick(
     AyahRange r,
+    int session,
   ) async {
     var reciter = _reciter;
     if (reciter == null) return null;
@@ -637,6 +663,7 @@ class QuranPlayer {
     final online = clips.where((c) => c.url != null).firstOrNull;
     if (online == null) return null;
     if (canStream != null && !await canStream!()) return null;
+    if (session != _session) return null; // stopped, closed or another range
     String? url;
     final resolve = resolveOnline;
     if (resolve != null) {
@@ -645,9 +672,9 @@ class QuranPlayer {
         url = await resolve(online);
       } catch (e) {
         debugPrint('quran_sync: could not fetch ${online.url}: $e');
-      } finally {
-        loading.value = false;
       }
+      if (session != _session) return null;
+      loading.value = false;
     }
     url ??= kIsWeb ? online.webUrl ?? online.url! : online.url!;
     return (clip: online, kind: QuranAudioSource.online, path: url);

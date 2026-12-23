@@ -1,6 +1,8 @@
 // Divisions, search, quran.com translations and readers (network faked).
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -79,6 +81,34 @@ void main() {
       expect(await search.search('   '), isEmpty);
     });
 
+    test('a hit says where it is', () {
+      final arabic = SearchHit(112, 1);
+      final english = SearchHit(112, 1, lang: QuranLang.en);
+      expect((arabic.inArabic, english.inArabic), (true, false));
+      expect({arabic, SearchHit(112, 1), english}, hasLength(2));
+      expect(['$arabic', '$english'], ['112:1', '112:1 (en)']);
+    });
+
+    test('every sign over the letters is passed over, the letters are not', () {
+      for (final sign in [
+        0x064B, 0x065F, 0x0670, 0x0640, 0x06D6, 0x06ED, 0x08D3, 0x08FF, //
+      ]) {
+        final text = 'ا${String.fromCharCode(sign)}ب';
+        expect(
+          QuranSearch.normalizeArabic(text),
+          'اب',
+          reason: sign.toRadixString(16),
+        );
+      }
+      expect(QuranSearch.normalizeArabic('آأإٱ ى ة ؤ ئ'), 'اااا ي ه و ي');
+    });
+
+    test('an ayah is found once, in the Arabic first', () async {
+      final hits = await search.search('الله', limit: 7000);
+      expect(hits.toSet(), hasLength(hits.length));
+      expect(hits.every((h) => h.inArabic), isTrue);
+    });
+
     test('normalizers', () {
       expect(QuranSearch.normalizeArabic('ٱلرَّحْمَـٰنِ'), 'الرحمن');
       expect(
@@ -142,6 +172,130 @@ void main() {
       expect((await q.ayah(112, 2)).translation, isNull);
     });
 
+    // An answer that is no translation must not take the ayah with it.
+    test('a strange answer: null, and the ayah is still shown', () async {
+      for (final body in <Object>[
+        {'error': 'moved'},
+        {'translations': null},
+        {
+          'translations': ['x'],
+        },
+        ['x'],
+      ]) {
+        final t = QuranTranslations(
+          client: MockClient((_) async => _json(body)),
+        );
+        expect(await t.surah(131, 112), isNull, reason: '$body');
+        expect(await t.list(), isEmpty, reason: '$body');
+        final q = await QuranText.load()
+          ..translation = (id: 131, source: t);
+        expect((await q.ayah(112, 1)).words, isNotEmpty, reason: '$body');
+      }
+      final down = QuranTranslations(
+        client: MockClient((_) async => http.Response('', 503)),
+      );
+      expect(await down.surah(131, 1), isNull);
+      QuranTranslations(); // the real client
+    });
+
+    test('the last eight surahs are kept', () async {
+      final asked = <String>[];
+      final t = QuranTranslations(
+        client: MockClient((r) async {
+          asked.add(r.url.queryParameters['chapter_number']!);
+          return _json({'translations': <Object>[]});
+        }),
+      );
+      for (var s = 1; s <= 9; s++) {
+        await t.surah(131, s);
+      }
+      await t.surah(131, 9);
+      expect(asked, hasLength(9), reason: 'the ninth is remembered');
+      await t.surah(131, 1);
+      expect(asked, hasLength(10), reason: 'the first had to go');
+    });
+
+    test('a translation without a name in our language', () async {
+      final t = QuranTranslations(
+        client: MockClient(
+          (_) async => _json({
+            'translations': [
+              {'id': 1, 'name': 'Plain'},
+            ],
+          }),
+        ),
+      );
+      final info = (await t.list()).single;
+      expect((info.name, info.author, info.language), ('Plain', '', ''));
+    });
+
+    // Chosen while a surah was being read from the files: the surah was kept
+    // with the translation chosen before (2026-12-23).
+    test('changed while a surah loads: the new one is shown', () async {
+      final slow = Completer<void>();
+      QuranTranslations saying(String word, [Future<void>? wait]) =>
+          QuranTranslations(
+            client: MockClient((_) async {
+              await wait;
+              return _json({
+                'translations': [
+                  for (var a = 1; a <= 4; a++) {'text': '$word $a'},
+                ],
+              });
+            }),
+          );
+      final q = await QuranText.load();
+      q.translation = (id: 1, source: saying('old', slow.future));
+      final loading = q.ayahs(112);
+      await pumpEventQueue();
+      q.translation = (id: 2, source: saying('new'));
+      slow.complete();
+      expect((await loading)[3].translation, 'new 4');
+      expect((await q.ayah(112, 1)).translation, 'new 1');
+    });
+
+    test('the same id from another source is another translation', () async {
+      QuranTranslations one(String word) => QuranTranslations(
+        client: MockClient(
+          (_) async => _json({
+            'translations': [
+              for (var a = 1; a <= 4; a++) {'text': word},
+            ],
+          }),
+        ),
+      );
+      final q = await QuranText.load();
+      final first = one('a');
+      q.translation = (id: 1, source: first);
+      expect((await q.ayah(112, 1)).translation, 'a');
+      final kept = await q.ayahs(112);
+      q.translation = (id: 1, source: first);
+      expect(await q.ayahs(112), same(kept), reason: 'nothing changed');
+      q.translation = (id: 1, source: one('b'));
+      expect((await q.ayah(112, 1)).translation, 'b');
+      q.translation = null;
+      expect((await q.ayah(112, 1)).translation, isNull);
+    });
+
+    test('four surahs are kept, the longest unread one goes', () async {
+      final q = await QuranText.load();
+      final first = await q.ayahs(110);
+      for (final s in [111, 112, 113]) {
+        await q.ayahs(s);
+      }
+      expect(await q.ayahs(110), same(first));
+      final second = await q.ayahs(111);
+      await q.ayahs(114); // 112 is now the longest unread
+      expect(await q.ayahs(110), same(first));
+      expect(await q.ayahs(111), same(second));
+    });
+
+    test('the text knows its translation and its ayah counts', () async {
+      final q = await QuranText.load();
+      expect(q.translation, isNull);
+      expect(q.ayahCount(2), 286);
+    });
+
     test('the list of translations', () async {
       final t = QuranTranslations(
         client: MockClient(
@@ -200,6 +354,81 @@ void main() {
         ],
       },
     };
+
+    // An answer without a sound link must leave the text, not stop the reading.
+    test('a strange answer: no clip, no error', () async {
+      for (final body in <Object>[
+        {},
+        {'audio_file': 'x'},
+        {
+          'audio_file': {
+            'timestamps': [
+              {
+                'verse_key': '1:1',
+                'timestamp_from': 0,
+                'timestamp_to': 1,
+                'segments': <Object>[],
+              },
+            ],
+          },
+        },
+        {
+          'audio_file': {
+            'audio_url': 'https://cdn.test/1.mp3',
+            'timestamps': [
+              {'verse_key': 'x'},
+            ],
+          },
+        },
+      ]) {
+        final r = QuranCom.reciters(
+          only: [2],
+          client: MockClient((_) async => _json(body)),
+        ).single;
+        await r.prepare(1);
+        expect(r.clips, isEmpty, reason: '$body');
+      }
+      final down = QuranComReciter(
+        QuranCom.readers.first,
+        client: MockClient((_) async => http.Response('', 503)),
+      );
+      await down.prepare(1);
+      expect(down.clips, isEmpty);
+    });
+
+    test(
+      'broken fixes in the app: the timings of quran.com are used',
+      () async {
+        final r = QuranCom.reciters(
+          only: [7],
+          bundle: _Broken(),
+          client: MockClient((_) async => _json(chapter(112))),
+        ).single;
+        await r.prepare(112);
+        expect(r.prepared, {112});
+      },
+    );
+
+    test('prepareAll asks for every surah once, less those it has', () async {
+      final asked = <String>[];
+      final r = QuranCom.reciters(
+        only: [2],
+        client: MockClient((q) async {
+          asked.add(q.url.pathSegments.last);
+          return _json(chapter(int.parse(q.url.pathSegments.last)));
+        }),
+      ).single;
+      await r.prepare(5);
+      await r.prepareAll(pause: Duration.zero);
+      expect(asked, hasLength(114));
+      expect(asked.toSet(), hasLength(114));
+      expect(r.downloads, hasLength(114));
+    });
+
+    test('without a client of its own it makes one', () {
+      expect(QuranCom.reciters(), hasLength(QuranCom.readers.length));
+      expect(QuranComReciter(QuranCom.readers.first).clips, isEmpty);
+    });
 
     test('readers: ids, both names, twelve of them', () {
       expect(QuranCom.readers, hasLength(12));
@@ -294,6 +523,64 @@ void main() {
       },
     );
 
+    group('times that do not agree', () {
+      Map<String, Object?> ayah(int n, num from, num to, List<Object?> words) =>
+          {
+            'verse_key': '112:$n',
+            'timestamp_from': from,
+            'timestamp_to': to,
+            'segments': words,
+          };
+
+      test('an ayah spans its own words, whatever was listed', () {
+        final t = QuranComReciter.cleanTimings([
+          ayah(1, 500, 600, [
+            [1, 200, 700],
+            [2, 700, 1000],
+          ]),
+          ayah(2, 1000, 900, []),
+          ayah(3, 2000, 3000, [
+            [1, 2000, 2500],
+          ]),
+        ]);
+        expect((t[1]!.start, t[1]!.end), (200, 1000));
+        expect((t[2]!.start, t[2]!.end), (1000, 1001), reason: 'never empty');
+        expect((t[3]!.start, t[3]!.end), (2000, 3000));
+      });
+
+      test('a word half a second into the neighbour is not ours', () {
+        final t = QuranComReciter.cleanTimings([
+          ayah(1, 0, 1000, [
+            [1, 0, 1000],
+          ]),
+          ayah(2, 1000, 2000, [
+            [1, 700, 900], // just inside the 300 ms allowed
+            [2, 699, 800], // just outside
+            [3, 1000, 2300],
+            [4, 1100, 2301],
+          ]),
+          ayah(3, 2000, 3000, [
+            [1, 2000, 3000],
+          ]),
+        ]);
+        expect(t[2]!.words, [1, 700, 900, 3, 1000, 2300]);
+        expect(t[2]!.end, 2000);
+      });
+
+      test('what is no word is left out', () {
+        final t = QuranComReciter.cleanTimings([
+          ayah(1, 0, 1000, [
+            [1, 0, 500],
+            [2, 500],
+            'odd',
+            [3, 900, 800],
+            [4, 600, 600],
+          ]),
+        ]);
+        expect(t[1]!.words, [1, 0, 500, 4, 600, 600]);
+      });
+    });
+
     test('a catalog with the readers added after its own', () {
       final c = AudioCatalog.empty.withReciters(
         QuranCom.reciters(client: MockClient((_) async => _json({}))),
@@ -312,6 +599,13 @@ void main() {
       expect(ids.first, 'qurancom_2');
     });
   });
+}
+
+/// Assets that are not what they should be.
+class _Broken extends CachingAssetBundle {
+  @override
+  Future<ByteData> load(String key) async =>
+      ByteData.sublistView(utf8.encode('{"patches": 7}'));
 }
 
 http.Response _json(Object body) => http.Response.bytes(

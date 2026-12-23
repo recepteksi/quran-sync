@@ -10,3 +10,5 @@ meals/
 # A package of its own. This line also hides it from its own `dart pub publish`:
 # publish it from a copy outside this repository.
 ogg_opus_mp4/
+coverage/
+tool/
