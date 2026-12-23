@@ -600,6 +600,50 @@ void main() {
       expect(find.text('$name · 3'), findsOneWidget);
     });
 
+    // Bakara 282, the longest ayah: its pages hold every word once, in order,
+    // and break where a reader would take a breath.
+    testWidgets('the pages of a long ayah lose nothing and break at a stop', (
+      tester,
+    ) async {
+      final q = (await tester.runAsync(
+        () => QuranText.load(bundle: MealsBundle(), meals: testMeals),
+      ))!;
+      await tester.runAsync(() => Future.wait([q.ayahs(1), q.ayahs(2)]));
+      final ayah = (await tester.runAsync(() => q.ayah(2, 282)))!;
+      final whole = ayah.mealIn(QuranLang.tr);
+      final at = ValueNotifier<ReadingPosition?>(const ReadingPosition(2, 282));
+      await show(tester, q, at, size: const Size(700, 420));
+      final arabic = <String>[];
+      final meals = <String>[];
+      var signs = 0;
+      for (var word = 1; word <= ayah.words.length; word++) {
+        at.value = ReadingPosition(2, 282, word: word);
+        await tester.pump();
+        final dynamic line = tester.widget(
+          find.byWidgetPredicate((w) => '${w.runtimeType}' == '_AyahLine'),
+        );
+        final words = line.words as List<String>;
+        expect(words[line.current as int], ayah.words[word - 1]);
+        final meal = tester
+            .widgetList<Text>(find.byType(Text))
+            .map((t) => t.data ?? '')
+            .firstWhere((t) => t.isNotEmpty && whole.contains(t));
+        if (line.current == 0) {
+          arabic.addAll(words);
+          meals.add(meal);
+          if (line.end != null) signs++;
+        }
+      }
+      expect(arabic, ayah.words);
+      expect(meals.length, greaterThan(3));
+      expect(meals.join(' '), whole.trim());
+      expect(signs, 1, reason: 'the ayah sign on the last page only');
+      final stops = meals.where((m) => RegExp(r'[.;:!?,)”"]$').hasMatch(m));
+      expect(stops.length, greaterThan(meals.length ~/ 2), reason: '$meals');
+      final lengths = meals.map((m) => m.length).toList()..sort();
+      expect(lengths.last, lessThan(lengths.first * 3), reason: 'even pages');
+    });
+
     testWidgets('a window too small for any text shows it scaled', (
       tester,
     ) async {

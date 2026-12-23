@@ -89,6 +89,26 @@ void main() {
       expect(['$arabic', '$english'], ['112:1', '112:1 (en)']);
     });
 
+    test('every sign over the letters is passed over, the letters are not', () {
+      for (final sign in [
+        0x064B, 0x065F, 0x0670, 0x0640, 0x06D6, 0x06ED, 0x08D3, 0x08FF, //
+      ]) {
+        final text = 'ا${String.fromCharCode(sign)}ب';
+        expect(
+          QuranSearch.normalizeArabic(text),
+          'اب',
+          reason: sign.toRadixString(16),
+        );
+      }
+      expect(QuranSearch.normalizeArabic('آأإٱ ى ة ؤ ئ'), 'اااا ي ه و ي');
+    });
+
+    test('an ayah is found once, in the Arabic first', () async {
+      final hits = await search.search('الله', limit: 7000);
+      expect(hits.toSet(), hasLength(hits.length));
+      expect(hits.every((h) => h.inArabic), isTrue);
+    });
+
     test('normalizers', () {
       expect(QuranSearch.normalizeArabic('ٱلرَّحْمَـٰنِ'), 'الرحمن');
       expect(
