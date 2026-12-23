@@ -1,3 +1,9 @@
+## 0.4.1
+- An answer from quran.com that is not what was asked for (the service changed or is down) no longer
+  stops the ayah or the reading: the app's own meal is shown, the text goes on without sound.
+- No error is hidden: what could not be fetched or closed is written to the log.
+- Every line is run by tests, checked on every push.
+
 ## 0.4.0
 - **A long meal is never cut off or tiny**: an ayah that does not fit at a readable size is read in
   pages, and its meal turns with the Arabic (cut at pause marks and punctuation). The meal is

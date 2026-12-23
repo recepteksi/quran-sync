@@ -1,0 +1,40 @@
+name: Tests
+
+# Every test of both packages on every push; fails when a line of them was not run.
+# On a Mac: initQuranSync loads a native library on Windows and Linux that only a built app has.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Every line was run
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.3'
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test --coverage
+      # Listed: a file without a line to run.
+      - run: dart tool/coverage.dart coverage lib/quran_sync.dart
+      - name: ogg_opus_mp4, also in a browser
+        working-directory: ogg_opus_mp4
+        run: |
+          dart pub get
+          dart test --coverage-path=coverage/lcov.info
+          dart test -p chrome
+          dart ../tool/coverage.dart coverage lib/ogg_opus_mp4.dart

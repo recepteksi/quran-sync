@@ -529,7 +529,7 @@ class QuranPlayer {
           _player = null;
           await _stateSub?.cancel();
           _stateSub = null;
-          old.dispose().catchError((_) {});
+          old.dispose().catchError(_notDisposed);
           if (session != _session) return;
         }
         final p = _player ??= _newPlayer();
@@ -580,7 +580,7 @@ class QuranPlayer {
         _player = null;
         await _stateSub?.cancel();
         _stateSub = null;
-        broken?.dispose().catchError((_) {});
+        broken?.dispose().catchError(_notDisposed);
         if (session != _session) return;
       }
     }
@@ -591,6 +591,9 @@ class QuranPlayer {
     if (session != _session) return;
     if (!_held) _silent.start();
   }
+
+  void _notDisposed(Object e) =>
+      debugPrint('quran_sync: old player not disposed: $e');
 
   /// play() completes only when playback stops, so it is not awaited; a refusal
   /// (autoplay) is reported through [needsGesture].

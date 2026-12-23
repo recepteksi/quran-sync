@@ -424,6 +424,204 @@ void main() {
     });
   });
 
+  group('the keys', () {
+    test(
+      'next and previous ayah cross from one range into the other',
+      () async {
+        final player = QuranPlayer(_catalog());
+        await player.play([
+          const AyahRange(2, 1, 2),
+          const AyahRange(3, 1, 2),
+        ], reciterId: 'r');
+        expect(player.currentRange, const AyahRange(2, 1, 2));
+        player
+          ..nextAyah()
+          ..nextAyah();
+        await pumpEventQueue();
+        expect(player.position.value?.surah, 3);
+        player.previousAyah();
+        await pumpEventQueue();
+        expect(player.position.value?.surah, 2);
+        player.previousAyah();
+        expect(player.position.value?.ayah, 1, reason: 'nothing before it');
+        await player.jumpTo(9);
+        expect(player.rangeIndex.value, 1, reason: 'the last one there is');
+        await player.stop();
+        expect(player.currentRange, isNull);
+      },
+    );
+
+    test('the volume stays between 0 and 1 and reaches the sound', () async {
+      final player = QuranPlayer(_catalog());
+      await player.play([const AyahRange(2, 1, 5)], reciterId: 'r');
+      player.setVolume(.25);
+      await pumpEventQueue();
+      expect(audio.player.volume, .25);
+      player.setVolume(7);
+      expect(player.volume.value, 1);
+      await player.stop();
+    });
+
+    test('dispose lets go of the sound', () async {
+      final calls = StreamController<AudioInterruptionEvent>();
+      final noisy = StreamController<void>();
+      final player = QuranPlayer(
+        _catalog(),
+        interruptions: calls.stream,
+        becomingNoisy: noisy.stream,
+      );
+      await player.play([const AyahRange(2, 1, 5)], reciterId: 'r');
+      final fake = audio.player;
+      await player.dispose();
+      await pumpEventQueue();
+      expect(audio.disposed, contains(fake.id));
+      expect((calls.hasListener, noisy.hasListener), (false, false));
+    });
+  });
+
+  group('when the sound fails', () {
+    test('the text goes on, and the next range is tried anew', () async {
+      final player = QuranPlayer(_catalog());
+      audio.broken = true;
+      await player.play([
+        const AyahRange(2, 1, 5),
+        const AyahRange(3, 1, 5),
+      ], reciterId: 'r');
+      expect(player.hasAudio.value, isFalse);
+      expect(player.source.value, QuranAudioSource.none);
+      expect(player.position.value?.surah, 2);
+      audio.broken = false;
+      await player.jumpTo(1);
+      expect(player.hasAudio.value, isTrue);
+      expect(audio.players, hasLength(2), reason: 'not the player that failed');
+      await player.stop();
+    });
+
+    test(
+      'an old player that does not close does not stop the reading',
+      () async {
+        final player = QuranPlayer(_catalog(), freshPlayerPerRange: true);
+        audio.clings = true;
+        await player.play([
+          const AyahRange(2, 1, 5),
+          const AyahRange(3, 1, 5),
+        ], reciterId: 'r');
+        await player.jumpTo(1);
+        await pumpEventQueue();
+        expect(audio.loads.last.uri, endsWith('/3.mp3'));
+        audio.clings = false;
+        await player.stop();
+      },
+    );
+
+    test('no player from the system: the text goes on', () async {
+      final player = QuranPlayer(_catalog());
+      audio.none = true;
+      await player.play([const AyahRange(2, 1, 5)], reciterId: 'r');
+      await pumpEventQueue();
+      expect(player.hasAudio.value, isFalse);
+      expect(player.position.value?.surah, 2);
+      await player.stop();
+    });
+
+    test('stopped meanwhile: it stays stopped', () async {
+      final player = QuranPlayer(_catalog());
+      audio
+        ..broken = true
+        ..onLoad = () => unawaited(player.stop());
+      await player.play([const AyahRange(2, 1, 5)], reciterId: 'r');
+      expect(player.isActive, isFalse);
+    });
+
+    test(
+      'a browser that wants a touch first is told apart, and resumes',
+      () async {
+        final player = QuranPlayer(_catalog());
+        audio.refuses = true;
+        await player.play([const AyahRange(2, 1, 5)], reciterId: 'r');
+        await pumpEventQueue();
+        expect(player.needsGesture.value, isTrue);
+        audio.refuses = false;
+        player.resume();
+        await pumpEventQueue();
+        expect(player.needsGesture.value, isFalse);
+        await player.stop();
+      },
+    );
+  });
+
+  group('repeats at the edges', () {
+    test('a recording that ends during a repeat starts over, also when the '
+        'system had stopped it', () async {
+      final player = QuranPlayer(_catalog());
+      await player.play([const AyahRange(1, 1, 7)], reciterId: 'r');
+      await pumpEventQueue();
+      player.setRepeat(
+        const QuranRepeat(QuranRepeatMode.range, surah: 1, from: 1, to: 7),
+      );
+      audio.player.stoppedBySystem();
+      await pumpEventQueue();
+      final plays = audio.player.plays;
+      await audio.player.finish();
+      expect(player.position.value, const ReadingPosition(1, 1));
+      expect(audio.player.plays, greaterThan(plays));
+      await player.stop();
+    });
+
+    test('a range played its times: the reading goes on after it', () async {
+      final player = QuranPlayer(_catalog());
+      await player.play([const AyahRange(2, 1, 10)], reciterId: 'r');
+      await pumpEventQueue();
+      player.setRepeat(
+        const QuranRepeat(
+          QuranRepeatMode.range,
+          surah: 2,
+          from: 1,
+          to: 2,
+          times: 1,
+        ),
+      );
+      audio.player.at(const Duration(milliseconds: 2100));
+      await pumpEventQueue();
+      player.tick();
+      expect(player.position.value?.ayah, 3);
+      await player.stop();
+    });
+
+    test(
+      'changed during the silence between two repeats: reads on at once',
+      () async {
+        final player = QuranPlayer(_catalog());
+        await player.play([const AyahRange(2, 1, 10)], reciterId: 'r');
+        await pumpEventQueue();
+        player.setRepeat(const QuranRepeat(QuranRepeatMode.ayah, gapMs: 60000));
+        audio.player.at(const Duration(milliseconds: 1000));
+        await pumpEventQueue();
+        player.tick();
+        await pumpEventQueue();
+        final plays = audio.player.plays;
+        player.setRepeat(null);
+        await pumpEventQueue();
+        expect(audio.player.plays, greaterThan(plays));
+        await player.stop();
+      },
+    );
+
+    test('without a repeater "loop" decides at the end', () async {
+      for (final loop in [true, false]) {
+        final player = QuranPlayer(_catalog());
+        await player.play(
+          [const AyahRange(1, 1, 7)],
+          reciterId: 'r',
+          loop: loop,
+        );
+        await audio.player.finish();
+        expect(player.isActive, loop);
+        await player.stop();
+      }
+    });
+  });
+
   // Regression (2026-12-09, iOS): choosing a new reading while one played froze it:
   // a tick during the fetch read Bakara 200 against Fâtiha's 7-ayah clip (RangeError).
   test(
@@ -639,6 +837,23 @@ void interruptionTests(_FakeAudio Function() audio) {
   });
 
   test(
+    'a call that ends with the sound given to another app: paused',
+    () async {
+      final calls = StreamController<AudioInterruptionEvent>();
+      final player = QuranPlayer(_catalog(), interruptions: calls.stream);
+      await player.play([const AyahRange(2, 1, 286)], reciterId: 'r');
+      calls.add(begin(AudioInterruptionType.pause));
+      await pumpEventQueue();
+      expect(player.userPaused.value, isFalse);
+      calls.add(end(AudioInterruptionType.unknown));
+      await pumpEventQueue();
+      expect(player.userPaused.value, isTrue, reason: '▶ brings it back');
+      await player.stop();
+      await calls.close();
+    },
+  );
+
+  test(
     '▶ during a call plays at once; a later call end changes nothing',
     () async {
       final calls = StreamController<AudioInterruptionEvent>();
@@ -673,8 +888,22 @@ class _FakeAudio extends JustAudioPlatform {
   final disposed = <String>{};
   _FakePlayer get player => players.last;
 
+  /// Loading fails, as without internet or with a damaged file.
+  bool broken = false;
+
+  /// play() is refused, as by a browser before the first touch.
+  bool refuses = false;
+  void Function()? onLoad;
+
+  /// The system gives no player at all.
+  bool none = false;
+
+  /// The system does not let go of a player.
+  bool clings = false;
+
   @override
   Future<AudioPlayerPlatform> init(InitRequest request) async {
+    if (none) throw PlatformException(code: '2', message: 'no player');
     final p = _FakePlayer(request.id, this);
     players.add(p);
     return p;
@@ -684,6 +913,7 @@ class _FakeAudio extends JustAudioPlatform {
   Future<DisposePlayerResponse> disposePlayer(
     DisposePlayerRequest request,
   ) async {
+    if (clings) throw PlatformException(code: '1', message: 'busy');
     disposed.add(request.id);
     return DisposePlayerResponse();
   }
@@ -731,6 +961,9 @@ class _FakePlayer extends AudioPlayerPlatform {
     _emit();
   }
 
+  /// The system stopped the sound without asking us.
+  void stoppedBySystem() => _data.add(PlayerDataMessage(playing: false));
+
   /// The loaded recording plays to its end.
   Future<void> finish() async {
     _pos = const Duration(hours: 3);
@@ -748,9 +981,12 @@ class _FakePlayer extends AudioPlayerPlatform {
 
   @override
   Future<LoadResponse> load(LoadRequest request) async {
+    audio.onLoad?.call();
+    if (audio.broken) throw PlatformException(code: '0', message: 'broken');
     var m = request.audioSourceMessage;
-    if (m is ConcatenatingAudioSourceMessage)
+    if (m is ConcatenatingAudioSourceMessage) {
       m = m.children.single; // just_audio's one-item playlist
+    }
     final clipped = m is ClippingAudioSourceMessage;
     final uri = clipped ? m.child.uri : (m as UriAudioSourceMessage).uri;
     loaded.add(uri);
@@ -773,6 +1009,7 @@ class _FakePlayer extends AudioPlayerPlatform {
 
   @override
   Future<PlayResponse> play(PlayRequest request) async {
+    if (audio.refuses) throw PlatformException(code: 'NotAllowedError');
     plays++;
     return PlayResponse();
   }
@@ -793,8 +1030,12 @@ class _FakePlayer extends AudioPlayerPlatform {
   }
 
   @override
-  Future<SetVolumeResponse> setVolume(SetVolumeRequest request) async =>
-      SetVolumeResponse();
+  Future<SetVolumeResponse> setVolume(SetVolumeRequest request) async {
+    volume = request.volume;
+    return SetVolumeResponse();
+  }
+
+  double volume = 1;
   double speed = 1;
 
   @override
@@ -811,6 +1052,8 @@ class _FakePlayer extends AudioPlayerPlatform {
     SetShuffleModeRequest request,
   ) async => SetShuffleModeResponse();
   @override
-  Future<DisposeResponse> dispose(DisposeRequest request) async =>
-      DisposeResponse();
+  Future<DisposeResponse> dispose(DisposeRequest request) async {
+    if (audio.clings) throw PlatformException(code: '1', message: 'busy');
+    return DisposeResponse();
+  }
 }

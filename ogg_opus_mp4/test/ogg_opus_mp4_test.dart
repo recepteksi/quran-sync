@@ -64,6 +64,24 @@ void main() {
           throwsA(isA<FormatException>()));
     });
 
+    test('refuses a second stream, and a page that is missing', () {
+      const second = 27 + 1 + 19; // where the second page starts
+      final other = oggOpus([Uint8List(3)]);
+      other[second + 14] ^= 1; // its serial number
+      final gap = oggOpus([Uint8List(3)]);
+      gap[second + 5] = 1; // goes on with a packet nobody began
+      for (final (bytes, why) in [
+        (other, 'More than one Ogg stream'),
+        (gap, 'Missing Ogg page'),
+      ]) {
+        expect(
+          () => OggOpus.parse(bytes),
+          throwsA(
+              isA<FormatException>().having((e) => e.message, 'message', why)),
+        );
+      }
+    });
+
     test('refuses what is not one complete Opus stream', () {
       final good = oggOpus(packets);
       final throwsFormat = throwsA(isA<FormatException>());
