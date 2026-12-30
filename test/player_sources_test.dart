@@ -889,7 +889,7 @@ void main() {
       < 700 => (1, 0),
       < 1500 => (1, 1),
       < 2300 => (1, 2),
-      < 3100 => (1, 0),
+      < 3100 => (1, 2), // the last word stays lit
       < 3800 => (2, 0),
       _ => (2, 1),
     };
@@ -927,7 +927,7 @@ void main() {
       (999, ReadingPosition(2, 1, word: 1)),
       (1000, ReadingPosition(2, 2, word: 1)),
       (4999, ReadingPosition(2, 5, word: 1)),
-      (5249, ReadingPosition(2, 5)),
+      (5249, ReadingPosition(2, 5, word: 1)), // stays until the end
     ]) {
       audio.player.at(Duration(milliseconds: ms));
       await pumpEventQueue();

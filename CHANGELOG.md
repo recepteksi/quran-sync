@@ -1,3 +1,9 @@
+## 0.4.2
+- **The highlight goes from word to word without a gap**: in a breath between two words, and after
+  the last one, the word just recited stays lit. It used to go out, and an ayah read in several
+  pages (large text) jumped back to its first page each time. `AyahTiming.wordAt` is 0 only before
+  the first word.
+
 ## 0.4.1
 - An answer from quran.com that is not what was asked for (the service changed or is down) no longer
   stops the ayah or the reading: the app's own meal is shown, the text goes on without sound.

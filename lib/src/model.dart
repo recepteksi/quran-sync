@@ -105,7 +105,7 @@ class Passage {
 }
 
 /// Where the reading is: ayah [ayah] of [surah]; [word] is the 1-based word being recited
-/// (0 = none yet, e.g. between ayahs). [basmala] = the recited basmala before ayah 1.
+/// (0 = none yet: before an ayah's first word). [basmala] = the recited basmala before ayah 1.
 class ReadingPosition {
   /// Ayah [ayah] of [surah], at [word], before it the [basmala].
   const ReadingPosition(
