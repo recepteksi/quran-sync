@@ -22,12 +22,20 @@ class AyahTiming {
   /// Flat triples: word number, start ms, end ms (in recitation order; a word may repeat).
   final List<int> words;
 
-  /// Word being recited at [ms], or 0 between words.
+  /// Word being recited at [ms]; 0 before the first one. In a breath between two
+  /// words, and after the last one, the word just recited stays: the highlight goes
+  /// from word to word without going out, and a long ayah stays on its page.
   int wordAt(int ms) {
+    var word = 0;
+    var since = -1;
     for (var i = 0; i + 2 < words.length; i += 3) {
-      if (ms >= words[i + 1] && ms < words[i + 2]) return words[i];
+      final start = words[i + 1];
+      if (start <= ms && start >= since) {
+        word = words[i];
+        since = start;
+      }
     }
-    return 0;
+    return word;
   }
 
   /// Next time after [ms] at which the highlighted word may change.

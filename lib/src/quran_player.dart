@@ -874,7 +874,8 @@ class QuranPlayer {
     position.value = ReadingPosition(
       r.surah,
       r.from + i,
-      word: word > words ? 0 : word,
+      // The last word stays lit until the next ayah.
+      word: word.clamp(0, words < 0 ? 0 : words),
     );
     return _real(into < 0 ? -into : silentWordMs - into % silentWordMs);
   }

@@ -51,6 +51,23 @@ void main() {
     expect(t.nextChangeAfter(3950), 4000);
   });
 
+  // A user's video (2026-12-30, text at 200 %): in every breath between two words
+  // the highlight went out and an ayah of two pages jumped to its first page.
+  test('the highlight never goes out in a breath between two words', () {
+    const t = AyahTiming(29, 0, 5000, [
+      1, 100, 500, //
+      2, 900, 1400, // a breath before and after it
+      1, 2000, 2400, // read again
+      3, 2300, 3000, // overlaps the word before
+    ]);
+    expect(t.wordAt(99), 0, reason: 'nothing is recited yet');
+    expect([500, 899].map(t.wordAt), [1, 1]);
+    expect([1400, 1999].map(t.wordAt), [2, 2]);
+    expect(t.wordAt(2000), 1);
+    expect(t.wordAt(2300), 3);
+    expect([3000, 4999].map(t.wordAt), [3, 3], reason: 'until the next ayah');
+  });
+
   test('text: all 114 surahs, 6236 ayahs, meal in both languages', () async {
     final q = await QuranText.load(bundle: MealsBundle(), meals: testMeals);
     expect(q.surahs.length, 114);
@@ -457,10 +474,10 @@ void main() {
   });
 
   test(
-    'a word is lit from its first millisecond to the one before its end',
+    'a word is lit from its first millisecond until the next one starts',
     () {
       const t = AyahTiming(1, 0, 1000, [1, 100, 200, 2, 200, 300]);
-      expect([99, 100, 199, 200, 299, 300].map(t.wordAt), [0, 1, 1, 2, 2, 0]);
+      expect([99, 100, 199, 200, 299, 300].map(t.wordAt), [0, 1, 1, 2, 2, 2]);
       expect([0, 99, 100, 199, 200, 299].map(t.nextChangeAfter), [
         100,
         100,
